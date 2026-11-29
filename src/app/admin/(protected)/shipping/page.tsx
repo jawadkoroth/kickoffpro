@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/useToast';
 interface SettingsState {
   provider_enabled: boolean;
   provider_name: string;
+  eta_provider: string;
   api_url: string;
   api_key_set: boolean;
   auth_email: string;
@@ -52,6 +53,7 @@ type Tab = 'providers' | 'cod' | 'diagnostics';
 const EMPTY: SettingsState = {
   provider_enabled: false,
   provider_name: 'delhivery',
+  eta_provider: 'shiprocket',
   api_url: '',
   api_key_set: false,
   auth_email: '',
@@ -254,7 +256,7 @@ interface TestResult {
 }
 
 function ProviderCard({
-  providerKey, state, isExpanded, onExpand, onStateChange, errors,
+  providerKey, state, isProviderEnabled, onEnabledChange, isExpanded, onExpand, onStateChange, errors,
   newApiKey, onApiKeyChange,
   newAuthPassword, onAuthPasswordChange,
   newWebhookSecret, onWebhookSecretChange,
@@ -262,6 +264,8 @@ function ProviderCard({
 }: {
   providerKey: string;
   state: SettingsState;
+  isProviderEnabled?: boolean;
+  onEnabledChange: (enabled: boolean) => void;
   isExpanded: boolean;
   onExpand: () => void;
   onStateChange: (patch: Partial<SettingsState>) => void;
@@ -281,7 +285,8 @@ function ProviderCard({
 
   const meta = PROVIDER_META[providerKey] ?? PROVIDER_META.delhivery;
   const isShiprocket = providerKey === 'shiprocket';
-  const isActive = state.provider_name === providerKey && state.provider_enabled;
+  const isEnabled = isProviderEnabled ?? (state.provider_name === providerKey && state.provider_enabled);
+  const isEtaDefault = (state.eta_provider || state.provider_name) === providerKey;
   const isConfigured = isShiprocket
     ? Boolean(state.auth_email.trim()) && state.auth_password_set
     : state.api_key_set;
@@ -314,7 +319,7 @@ function ProviderCard({
 
   return (
     <div style={{
-      border: `1px solid ${isActive ? 'var(--border-light)' : 'var(--border-color)'}`,
+      border: `1px solid ${isEnabled ? 'var(--border-light)' : 'var(--border-color)'}`,
       borderRadius: 'var(--radius-lg)', overflow: 'hidden', marginBottom: 12,
       transition: 'border-color 0.2s',
     }}>
@@ -325,21 +330,22 @@ function ProviderCard({
         aria-expanded={isExpanded}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <StatusDot active={isActive} />
+          <StatusDot active={isEnabled} />
 
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 700, letterSpacing: '0.1em', color: isActive ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+              <span style={{ fontSize: '0.8125rem', fontWeight: 700, letterSpacing: '0.1em', color: isEnabled ? 'var(--text-primary)' : 'var(--text-muted)' }}>
                 {meta.label}
               </span>
-              {isActive && <Pill label="ACTIVE" tone="active" />}
-              <Pill label={isConfigured && state.provider_name === providerKey ? 'LIVE' : 'SANDBOX'} tone={isConfigured && state.provider_name === providerKey ? 'active' : 'muted'} />
+              {isEnabled && <Pill label="ENABLED" tone="active" />}
+              {isEtaDefault && <Pill label="ETA DEFAULT" tone="muted" />}
+              <Pill label={isConfigured ? 'LIVE' : 'SANDBOX'} tone={isConfigured ? 'active' : 'muted'} />
             </div>
             <div style={{ marginTop: 4, fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ color: isConfigured && state.provider_name === providerKey ? 'var(--success)' : 'var(--text-muted)' }}>
-                {isConfigured && state.provider_name === providerKey ? 'Connected' : 'Not configured'}
+              <span style={{ color: isConfigured ? 'var(--success)' : 'var(--text-muted)' }}>
+                {isConfigured ? 'Connected' : 'Not configured'}
               </span>
-              {pickup !== 'No pickup address' && state.provider_name === providerKey && (
+              {pickup !== 'No pickup address' && (
                 <>
                   <span style={{ opacity: 0.35 }}>·</span>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pickup}</span>
@@ -361,10 +367,10 @@ function ProviderCard({
             {/* Operational status bar */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginBottom: 22 }}>
               {[
-                { label: 'API', value: isConfigured && state.provider_name === providerKey ? 'Connected' : 'Not set', ok: isConfigured && state.provider_name === providerKey },
-                { label: 'Environment', value: isConfigured && state.provider_name === providerKey ? 'Live' : 'Sandbox', ok: isConfigured && state.provider_name === providerKey },
+                { label: 'API', value: isConfigured ? 'Connected' : 'Not set', ok: isConfigured },
+                { label: 'Environment', value: isConfigured ? 'Live' : 'Sandbox', ok: isConfigured },
                 { label: 'Webhooks', value: state.webhook_secret_set ? 'Configured' : 'Optional', ok: state.webhook_secret_set ? true : null },
-                { label: 'Last shipment', value: '—', ok: null },
+                { label: 'ETA Default', value: isEtaDefault ? 'Active' : 'No', ok: isEtaDefault ? true : null },
               ].map((item) => (
                 <div key={item.label} style={{ padding: '10px 12px', background: 'var(--bg-input)', borderRadius: 6, border: '1px solid var(--border-color)' }}>
                   <div style={{ fontSize: '0.5625rem', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 4 }}>{item.label}</div>
@@ -373,17 +379,15 @@ function ProviderCard({
               ))}
             </div>
 
-            {/* Provider activation */}
+            {/* Provider activation (independent multi-provider toggle) */}
             <ToggleRow
-              title="Provider active"
-              subtitle={isActive ? 'Shipments routed through this courier' : 'Enable to route shipments through this courier'}
-              checked={isActive}
+              title="Enable provider for rates & booking"
+              subtitle={isEnabled ? 'Included in live shipping rate comparison & booking' : 'Enable so admins can compare rates and book through this courier'}
+              checked={isEnabled}
               onChange={(v) => {
-                const patch: Partial<SettingsState> = {
-                  provider_enabled: v,
-                  provider_name: v ? providerKey : state.provider_name,
-                };
+                onEnabledChange(v);
                 if (v) {
+                  const patch: Partial<SettingsState> = { provider_enabled: true };
                   const currentUrl = state.api_url.trim();
                   const isOtherDefault = Object.entries(PROVIDER_META)
                     .filter(([k]) => k !== providerKey)
@@ -391,8 +395,8 @@ function ProviderCard({
                   if (!currentUrl || isOtherDefault) {
                     patch.api_url = meta.defaultUrl;
                   }
+                  onStateChange(patch);
                 }
-                onStateChange(patch);
               }}
             />
 
@@ -626,6 +630,7 @@ function ProviderCard({
    Tab content components
 ───────────────────────────────────────────────────────────────────── */
 interface ProviderConfigSlice {
+  is_enabled: boolean;
   api_url: string;
   api_key_set: boolean;
   auth_email: string;
@@ -635,7 +640,7 @@ interface ProviderConfigSlice {
 }
 
 function ProvidersTab({
-  state, providerConfigs, onProviderConfigChange, onStateChange, errors,
+  state, providerConfigs, onProviderConfigChange, onStateChange, onEtaProviderSave, errors,
   newApiKey, onApiKeyChange,
   newAuthPassword, onAuthPasswordChange,
   newWebhookSecret, onWebhookSecretChange,
@@ -645,6 +650,7 @@ function ProvidersTab({
   providerConfigs: Record<string, ProviderConfigSlice>;
   onProviderConfigChange: (providerKey: string, patch: Partial<ProviderConfigSlice>) => void;
   onStateChange: (patch: Partial<SettingsState>) => void;
+  onEtaProviderSave: (etaProvider: string) => Promise<void>;
   errors: Record<string, string>;
   newApiKey: string;
   onApiKeyChange: (v: string) => void;
@@ -656,14 +662,52 @@ function ProvidersTab({
   saving: boolean;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
+  const currentEta = state.eta_provider || state.provider_name || 'shiprocket';
 
   return (
     <div>
-      <div style={{ marginBottom: 20 }}>
+      <div style={{ marginBottom: 16 }}>
         <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.6 }}>
-          One courier active at a time. Expand a provider to configure credentials and pickup address.
+          Enable both <strong>Shiprocket</strong> and <strong>Delhivery Direct</strong> simultaneously to compare live rates and book shipments per order. Expand each provider to configure credentials.
         </p>
       </div>
+
+      {/* Storefront Pincode ETA Provider Selector */}
+      <div style={{
+        padding: '14px 18px',
+        background: 'var(--bg-secondary)',
+        border: '1px solid var(--border-color)',
+        borderRadius: 'var(--radius-lg)',
+        marginBottom: 16,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        flexWrap: 'wrap',
+      }}>
+        <div>
+          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            Storefront Pincode ETA Provider
+          </div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
+            Single fast default courier used for live delivery ETAs on product pages.
+          </div>
+        </div>
+        <select
+          className="input-field"
+          value={currentEta}
+          onChange={(e) => {
+            const val = e.target.value;
+            onStateChange({ eta_provider: val, provider_name: val });
+            onEtaProviderSave(val);
+          }}
+          style={{ width: 'auto', minWidth: 180, fontSize: '0.8125rem' }}
+        >
+          <option value="shiprocket">Shiprocket</option>
+          <option value="delhivery">Delhivery Direct</option>
+        </select>
+      </div>
+
       {Object.keys(PROVIDER_META).map((key) => {
         const slice = providerConfigs[key];
         const cardState: SettingsState = slice
@@ -686,21 +730,7 @@ function ProvidersTab({
           if (Object.keys(slicePatch).length > 0) {
             onProviderConfigChange(key, slicePatch);
           }
-
-          // When activating this provider, copy its saved URL/pickup/credentials into global state
-          if (patch.provider_enabled && patch.provider_name === key && slice) {
-            onStateChange({
-              ...patch,
-              api_url: slice.api_url || PROVIDER_META[key]?.defaultUrl || '',
-              api_key_set: slice.api_key_set,
-              auth_email: slice.auth_email,
-              auth_password_set: slice.auth_password_set,
-              webhook_secret_set: slice.webhook_secret_set,
-              pickup_name: slice.pickup_name,
-            });
-          } else {
-            onStateChange(patch);
-          }
+          onStateChange(patch);
         };
 
         return (
@@ -708,6 +738,8 @@ function ProvidersTab({
             key={key}
             providerKey={key}
             state={cardState}
+            isProviderEnabled={slice?.is_enabled}
+            onEnabledChange={(enabled) => onProviderConfigChange(key, { is_enabled: enabled })}
             isExpanded={expanded === key}
             onExpand={() => setExpanded(expanded === key ? null : key)}
             onStateChange={handleCardStateChange}
@@ -1808,6 +1840,7 @@ export default function AdminShipping() {
         const p = rawProviders[key] || {};
         const isCurrent = s.provider_name === key;
         return {
+          is_enabled: p.is_enabled ?? (isCurrent && s.provider_enabled),
           api_url: p.api_url || (isCurrent ? s.api_url : '') || PROVIDER_META[key]?.defaultUrl || '',
           api_key_set: p.api_key_set ?? (isCurrent ? s.api_key_set : false),
           auth_email: p.auth_email ?? (isCurrent ? s.auth_email : ''),
@@ -1874,8 +1907,10 @@ export default function AdminShipping() {
 
     const payload: Record<string, unknown> = {
       target_provider: activeTarget,
+      is_enabled: slice?.is_enabled ?? state.provider_enabled,
+      eta_provider: state.eta_provider || state.provider_name || 'delhivery',
       provider_enabled: state.provider_enabled,
-      provider_name: state.provider_name || 'delhivery',
+      provider_name: state.eta_provider || state.provider_name || 'delhivery',
       api_url: effectiveUrl,
       pickup_name: effectivePickup,
       pickup_phone: state.pickup_phone,
@@ -1998,9 +2033,25 @@ export default function AdminShipping() {
           <ProvidersTab
             state={state}
             providerConfigs={providerConfigs}
+            onEtaProviderSave={async (etaProvider) => {
+              try {
+                const res = await fetch('/api/admin/shipping', {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ eta_provider: etaProvider, provider_name: etaProvider }),
+                });
+                const json = await res.json();
+                if (json.success) {
+                  showToast(`Storefront ETA default set to ${etaProvider.toUpperCase()}`, 'success');
+                }
+              } catch {
+                showToast('Failed to update ETA default', 'error');
+              }
+            }}
             onProviderConfigChange={(key, patch) =>
               setProviderConfigs((prev) => {
                 const base: ProviderConfigSlice = prev[key] ?? {
+                  is_enabled: false,
                   api_url: PROVIDER_META[key]?.defaultUrl || '',
                   api_key_set: false,
                   auth_email: '',

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getActiveProvider } from '@/lib/shipping/registry';
+import { getStorefrontEtaProvider } from '@/lib/shipping/providerResolver';
 import {
   isValidIndianPincode,
   estimatePincodeDelivery,
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const provider = await getActiveProvider();
+    const provider = (await getStorefrontEtaProvider()) ?? (await getActiveProvider());
     if (provider) {
       const checkPromise = provider.checkServiceability(pincode);
       const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));

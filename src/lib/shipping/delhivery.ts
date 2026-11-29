@@ -362,12 +362,12 @@ export class DelhiveryProvider implements ShippingProvider {
         payment_mode: req.payment.method === 'cod' ? 'COD' : 'Prepaid',
         cod_amount: codAmountInr,
         total_amount: totalAmountInr,
-        // Delhivery B2C create API accepts physical weight in grams
-        weight: Math.max(1, Math.round(req.product.weight_grams ?? 500)),
-        shipment_width: 10,
-        shipment_height: 10,
-        shipment_length: 15,
-        shipping_mode: 'Surface',
+        // Delhivery B2C create API accepts physical weight in grams & dimensions in cm
+        weight: Math.max(1, Math.round(req.product.weight_grams ?? 340)),
+        shipment_width: Math.max(1, Math.round(req.product.breadth_cm ?? 20)),
+        shipment_height: Math.max(1, Math.round(req.product.height_cm ?? 3)),
+        shipment_length: Math.max(1, Math.round(req.product.length_cm ?? 26)),
+        shipping_mode: req.shipping_mode === 'Express' ? 'Express' : 'Surface',
         products_desc: req.product.name,
         quantity: String(req.product.quantity ?? 1),
       }],

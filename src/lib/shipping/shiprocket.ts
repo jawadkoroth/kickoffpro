@@ -428,10 +428,10 @@ export class ShiprocketProvider implements ShippingProvider {
         ],
         payment_method: req.payment.method === 'cod' ? 'COD' : 'Prepaid',
         sub_total: orderTotalInr,
-        length: 15,
-        breadth: 12,
-        height: 5,
-        weight: Math.max(0.05, Number(((req.product.weight_grams || 500) / 1000).toFixed(3))),
+        length: Math.max(1, Number((req.product.length_cm ?? 26).toFixed(2))),
+        breadth: Math.max(1, Number((req.product.breadth_cm ?? 20).toFixed(2))),
+        height: Math.max(1, Number((req.product.height_cm ?? 3).toFixed(2))),
+        weight: Math.max(0.05, Number(((req.product.weight_grams || 340) / 1000).toFixed(3))),
       };
 
       // Step 1: Create adhoc order in Shiprocket
@@ -467,13 +467,20 @@ export class ShiprocketProvider implements ShippingProvider {
           '',
       ).trim();
 
-      // Step 2: Assign AWB (auto-selects best courier if not already assigned)
+      // Step 2: Assign AWB (pass chosen courier_id if admin selected a specific rate row)
       let awbData: Record<string, unknown> | null = null;
       if (!awbCode) {
+        const awbBody: Record<string, unknown> = { shipment_id: shipmentId };
+        if (req.preferred_courier_id !== undefined && req.preferred_courier_id !== null && String(req.preferred_courier_id).trim()) {
+          const parsedCourierId = Number(req.preferred_courier_id);
+          if (Number.isFinite(parsedCourierId) && parsedCourierId > 0) {
+            awbBody.courier_id = parsedCourierId;
+          }
+        }
         const awbRes = await this.authedFetch('/courier/assign/awb', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ shipment_id: shipmentId }),
+          body: JSON.stringify(awbBody),
         });
         awbData = (await awbRes.json().catch(() => ({}))) as Record<string, unknown>;
 
@@ -639,6 +646,38 @@ export class ShiprocketProvider implements ShippingProvider {
     } catch {
       return { url: '' };
     }
+  }
+
+  async checkServiceabilityWithPackage(opts: {
+    pincode: string;
+    weightKg?: number;
+    cod?: boolean;
+    lengthCm?: number;
+    breadthCm?: number;
+    heightCm?: number;
+    declaredValueInr?: number;
+  }): Promise<Record<string, unknown>> {
+    const pickupPin = this.pickupPincode;
+    const params = new URLSearchParams({
+      pickup_postcode: pickupPin,
+      delivery_postcode: opts.pincode,
+      cod: opts.cod ? '1' : '0',
+      weight: String(Math.max(0.05, Number((opts.weightKg ?? 0.5).toFixed(3)))),
+    });
+    if (opts.lengthCm && opts.lengthCm > 0) params.set('length', String(opts.lengthCm));
+    if (opts.breadthCm && opts.breadthCm > 0) params.set('breadth', String(opts.breadthCm));
+    if (opts.heightCm && opts.heightCm > 0) params.set('height', String(opts.heightCm));
+    if (opts.declaredValueInr && opts.declaredValueInr > 0) {
+      params.set('declared_value', String(Math.round(opts.declaredValueInr)));
+    }
+    const res = await this.authedFetch(`/courier/serviceability/?${params.toString()}`, {
+      method: 'GET',
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      throw new Error(String(data.message || `Shiprocket rates failed (${res.status})`));
+    }
+    return data;
   }
 
   async checkServiceability(pincode: string): Promise<ServiceabilityResponse> {

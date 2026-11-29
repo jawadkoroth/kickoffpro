@@ -5,6 +5,12 @@ import { apiSuccess, apiError } from '@/lib/api-response';
 import { logEvent } from '@/lib/log';
 import { createShipmentForOrder } from '@/lib/shipping';
 import {
+  applyPackageOverrides,
+  calculateOrderPackageMetrics,
+  type PackageLineItemInput,
+} from '@/lib/shipping/packageMetrics';
+import { getProviderConfigByName } from '@/lib/shipping/providerResolver';
+import {
   formatCourierDisplayName,
   isValidHttpUrl,
   resolveTrackingUrl,
@@ -20,6 +26,15 @@ export async function POST(
 
     const rawBody = await req.json().catch(() => ({})) as {
       mode?: 'automated' | 'manual';
+      provider?: 'shiprocket' | 'delhivery';
+      courier_id?: string | number;
+      courier_name?: string;
+      shipping_mode?: 'Surface' | 'Express';
+      rate_inr?: number;
+      weight_grams?: number;
+      length_cm?: number;
+      breadth_cm?: number;
+      height_cm?: number;
       courier_partner?: string;
       custom_courier_name?: string;
       tracking_id?: string;
@@ -124,60 +139,64 @@ export async function POST(
       });
     }
 
-    // 3. Get product info or line items
+    // 3. Aggregate product weight & stacked dimensions across all order items
     let productName = 'Product';
-    let totalWeightGrams = 500; // default safe fallback weight
-
-    const { data: pricingRules } = await supabase
-      .from('shipping_pricing_rules')
-      .select('default_weight_grams')
-      .limit(1)
-      .maybeSingle();
-    const defaultWeight = pricingRules?.default_weight_grams ?? 500;
+    const lineInputs: PackageLineItemInput[] = [];
 
     if (order.product_id) {
       const { data: product } = await supabase
         .from('products')
-        .select('*')
+        .select('name, weight_grams, length_cm, breadth_cm, height_cm')
         .eq('id', order.product_id)
         .single();
       productName = product?.name || 'Product';
-      const itemWeight = (product && 'weight_grams' in product && typeof product.weight_grams === 'number')
-        ? product.weight_grams
-        : defaultWeight;
-      totalWeightGrams = itemWeight * order.quantity;
+      lineInputs.push({
+        quantity: order.quantity ?? 1,
+        weight_grams: product?.weight_grams,
+        length_cm: product?.length_cm,
+        breadth_cm: product?.breadth_cm,
+        height_cm: product?.height_cm,
+      });
     } else {
-      // Load from order_items for multi-line order
       const { data: items } = await supabase
         .from('order_items')
         .select('product_id, product_name, quantity, size')
         .eq('order_id', id);
-      
+
       if (items && items.length > 0) {
-        // Build name: "Item A (M) x2, Item B (L) x1"
         productName = items
           .map((it: any) => `${it.product_name} (${it.size}) x${it.quantity}`)
           .join(', ')
-          .substring(0, 80); // Cap description length for shipping APIs
-        
-        // Load all products to get their weight_grams
-        const productIds = items.map((it: any) => it.product_id).filter(Boolean);
-        const { data: products } = await supabase
-          .from('products')
-          .select('*')
-          .in('id', productIds);
-        
+          .substring(0, 80);
+
+        const productIds = Array.from(new Set(items.map((it: any) => it.product_id).filter(Boolean)));
+        const { data: products } = productIds.length
+          ? await supabase
+              .from('products')
+              .select('id, weight_grams, length_cm, breadth_cm, height_cm')
+              .in('id', productIds)
+          : { data: [] };
         const productMap = new Map((products ?? []).map((p: any) => [p.id, p]));
-        
-        totalWeightGrams = items.reduce((sum: number, it: any) => {
-          const prod = productMap.get(it.product_id);
-          const itemWeight = (prod && 'weight_grams' in prod && typeof prod.weight_grams === 'number')
-            ? prod.weight_grams
-            : defaultWeight;
-          return sum + (itemWeight * (it.quantity ?? 1));
-        }, 0);
+
+        for (const it of items as Array<{ product_id: string; quantity: number }>) {
+          const prod = productMap.get(it.product_id) as Record<string, number | null> | undefined;
+          lineInputs.push({
+            quantity: it.quantity ?? 1,
+            weight_grams: prod?.weight_grams,
+            length_cm: prod?.length_cm,
+            breadth_cm: prod?.breadth_cm,
+            height_cm: prod?.height_cm,
+          });
+        }
       }
     }
+
+    const metrics = applyPackageOverrides(calculateOrderPackageMetrics(lineInputs), {
+      weight_grams: rawBody.weight_grams,
+      length_cm: rawBody.length_cm,
+      breadth_cm: rawBody.breadth_cm,
+      height_cm: rawBody.height_cm,
+    });
 
     const shipmentReq = {
       order_number: order.order_number,
@@ -186,16 +205,26 @@ export async function POST(
       product: {
         name: productName,
         quantity: order.quantity,
-        weight_grams: totalWeightGrams,
+        weight_grams: metrics.chargeableWeightGrams,
+        length_cm: metrics.lengthCm,
+        breadth_cm: metrics.breadthCm,
+        height_cm: metrics.heightCm,
       },
       payment: {
         method: (order.payment_method === 'cod' ? 'cod' : 'prepaid') as 'cod' | 'prepaid',
         cod_amount_paise: order.payment_method === 'cod' ? order.total_paise : undefined,
         total_amount_paise: order.total_paise,
       },
+      preferred_courier_id: rawBody.courier_id,
+      shipping_mode: rawBody.shipping_mode,
     };
 
-    // 4a. NEW PIPE (feature-flag gated)
+    const chosenProviderConfig =
+      rawBody.provider === 'shiprocket' || rawBody.provider === 'delhivery'
+        ? await getProviderConfigByName(rawBody.provider)
+        : null;
+
+    // 4a. NEW PIPE (when flag is on or an explicit provider config row exists)
     let newPipeError: string | null = null;
     const newPipeResult = await createShipmentForOrder({
       clientRequestId: id,
@@ -203,6 +232,13 @@ export async function POST(
       orderNumber: order.order_number,
       attemptNumber: 1,
       req: shipmentReq,
+      providerConfig: process.env.SHIPPING_NEW_PROVIDER_PIPE === 'on' ? chosenProviderConfig : (chosenProviderConfig?.id ? chosenProviderConfig : undefined),
+      bookedMeta: {
+        courierName: rawBody.courier_name,
+        courierId: rawBody.courier_id !== undefined ? String(rawBody.courier_id) : undefined,
+        shippingMode: rawBody.shipping_mode,
+        rateInr: typeof rawBody.rate_inr === 'number' ? rawBody.rate_inr : undefined,
+      },
     }).catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       newPipeError = msg;
@@ -240,6 +276,14 @@ export async function POST(
           tracking_url: trackingUrl,
           label_url: newPipeResult.labelUrl ?? null,
           label_url_original: newPipeResult.labelUrl ?? null,
+          package_weight_grams: metrics.chargeableWeightGrams,
+          package_length_cm: metrics.lengthCm,
+          package_breadth_cm: metrics.breadthCm,
+          package_height_cm: metrics.heightCm,
+          booked_courier_name: rawBody.courier_name ?? null,
+          booked_courier_id: rawBody.courier_id !== undefined ? String(rawBody.courier_id) : null,
+          booked_shipping_mode: rawBody.shipping_mode ?? null,
+          booked_rate_inr: typeof rawBody.rate_inr === 'number' ? rawBody.rate_inr : null,
           shipped_at: shippedAt,
         })
         .eq('id', id);
@@ -255,18 +299,23 @@ export async function POST(
       });
     }
 
-    // 4b. LEGACY PATH — unchanged, runs when flag is off
+    // 4b. LEGACY PATH — runs when flag is off & no providerConfig row ID existed
     const { data: settings } = await supabase
       .from('shipping_settings')
       .select('*')
       .single();
 
-    if (!settings) return apiError(500, 'Shipping settings not configured');
+    if (!settings && !chosenProviderConfig) return apiError(500, 'Shipping settings not configured');
 
-    const legacyProviderName = settings.provider_name ?? 'delhivery';
+    const legacyProviderName =
+      rawBody.provider ??
+      chosenProviderConfig?.name ??
+      settings?.eta_provider ??
+      settings?.provider_name ??
+      'delhivery';
     const { DelhiveryProvider } = await import('@/lib/shipping/delhivery');
     const { ShiprocketProvider } = await import('@/lib/shipping/shiprocket');
-    const legacyConfig = {
+    const legacyConfig = chosenProviderConfig ?? {
       id: '',
       name: legacyProviderName,
       environment: 'live' as const,
@@ -304,7 +353,7 @@ export async function POST(
       return apiError(422, result.error || 'Courier did not return an AWB/tracking number');
     }
 
-    const legacyProvider = settings.provider_name ?? 'delhivery';
+    const legacyProvider = legacyProviderName;
     const legacyTrackingUrl = resolveTrackingUrl(legacyProvider, result.tracking_id);
 
     await supabase
@@ -316,6 +365,14 @@ export async function POST(
         label_url: result.label_url,
         label_url_original: result.label_url,
         shipping_provider: legacyProvider,
+        package_weight_grams: metrics.chargeableWeightGrams,
+        package_length_cm: metrics.lengthCm,
+        package_breadth_cm: metrics.breadthCm,
+        package_height_cm: metrics.heightCm,
+        booked_courier_name: rawBody.courier_name ?? null,
+        booked_courier_id: rawBody.courier_id !== undefined ? String(rawBody.courier_id) : null,
+        booked_shipping_mode: rawBody.shipping_mode ?? null,
+        booked_rate_inr: typeof rawBody.rate_inr === 'number' ? rawBody.rate_inr : null,
         order_status: 'shipped',
         shipped_at: new Date().toISOString(),
       })

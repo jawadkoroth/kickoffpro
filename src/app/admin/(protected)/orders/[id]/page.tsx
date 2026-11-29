@@ -8,7 +8,13 @@ import { ShipmentDetailPanel } from '@/components/ShipmentDetailPanel';
 import { TrackingTimeline, type TrackingScanItem } from '@/components/orders/TrackingTimeline';
 import { ShipmentTimeline } from '@/components/ShipmentTimeline';
 import { ProviderResponsePanel } from '@/components/ProviderResponsePanel';
+import AutomatedRateBookingPanel, { type BookShipmentPayload } from '@/components/admin/AutomatedRateBookingPanel';
 import AdminNotes from '@/components/admin/AdminNotes';
+import {
+  calculateOrderPackageMetrics,
+  type OrderPackageMetrics,
+  type PackageLineItemInput,
+} from '@/lib/shipping/packageMetrics';
 import type { CanonicalShipmentStatus } from '@/lib/shipping/state';
 import type { ParsedProviderError } from '@/lib/shipping/types';
 import {
@@ -31,6 +37,8 @@ interface OrderLine {
 interface Order {
   id: string;
   order_number: string;
+  product_id?: string | null;
+  quantity?: number;
   subtotal_paise: number;
   discount_paise: number;
   shipping_paise: number | null;
@@ -53,6 +61,13 @@ interface Order {
   tracking_events?: TrackingScanItem[] | null;
   last_tracking_sync_at?: string | null;
   estimated_delivery_date?: string | null;
+  package_weight_grams?: number | null;
+  package_length_cm?: number | null;
+  package_breadth_cm?: number | null;
+  package_height_cm?: number | null;
+  booked_courier_name?: string | null;
+  booked_shipping_mode?: string | null;
+  booked_rate_inr?: number | null;
   shipped_at: string | null;
   shipped_notified_at: string | null;
   delivered_at: string | null;
@@ -135,6 +150,9 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
 
   // Dual fulfillment state (Option A: Automated courier vs Option B: Manual / India Post)
   const [fulfillMode, setFulfillMode] = useState<'automated' | 'manual'>('automated');
+  const [defaultPackageMetrics, setDefaultPackageMetrics] = useState<OrderPackageMetrics>(() =>
+    calculateOrderPackageMetrics([]),
+  );
   const [manualCourier, setManualCourier] = useState('india_post');
   const [customCourierName, setCustomCourierName] = useState('');
   const [manualTrackingId, setManualTrackingId] = useState('');
@@ -176,7 +194,53 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
         .select('id, product_id, product_name, size, quantity, unit_price_paise, subtotal_paise, image_url')
         .eq('order_id', id)
         .order('created_at', { ascending: true });
-      setLines((itemRows ?? []) as OrderLine[]);
+      const typedLines = (itemRows ?? []) as OrderLine[];
+      setLines(typedLines);
+
+      // Compute aggregated package metrics (sum weights + tare, max L/B, stacked H)
+      const pkgInputs: PackageLineItemInput[] = [];
+      const pidList = Array.from(
+        new Set(
+          (typedLines.length > 0
+            ? typedLines.map((l) => l.product_id)
+            : [data.product_id]
+          ).filter((pid): pid is string => Boolean(pid)),
+        ),
+      );
+      if (pidList.length > 0) {
+        const { data: prodRows } = await supabase
+          .from('products')
+          .select('id, weight_grams, length_cm, breadth_cm, height_cm')
+          .in('id', pidList);
+        const prodMap = new Map(
+          (prodRows ?? []).map((p: any) => [
+            p.id,
+            p as { weight_grams?: number; length_cm?: number; breadth_cm?: number; height_cm?: number },
+          ]),
+        );
+        if (typedLines.length > 0) {
+          for (const line of typedLines) {
+            const p = prodMap.get(line.product_id);
+            pkgInputs.push({
+              quantity: line.quantity ?? 1,
+              weight_grams: p?.weight_grams,
+              length_cm: p?.length_cm,
+              breadth_cm: p?.breadth_cm,
+              height_cm: p?.height_cm,
+            });
+          }
+        } else if (data.product_id) {
+          const p = prodMap.get(data.product_id);
+          pkgInputs.push({
+            quantity: data.quantity ?? 1,
+            weight_grams: p?.weight_grams,
+            length_cm: p?.length_cm,
+            breadth_cm: p?.breadth_cm,
+            height_cm: p?.height_cm,
+          });
+        }
+      }
+      setDefaultPackageMetrics(calculateOrderPackageMetrics(pkgInputs));
     }
     setLoading(false);
   }
@@ -1104,6 +1168,24 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
                   Est. Delivery: <strong>{order.estimated_delivery_date}</strong>
                 </span>
               )}
+              {(order.booked_courier_name || order.package_weight_grams) && (
+                <span>
+                  Booked / Pkg:{' '}
+                  <strong>
+                    {[
+                      order.booked_courier_name,
+                      order.booked_shipping_mode,
+                      order.booked_rate_inr ? `₹${order.booked_rate_inr}` : null,
+                      order.package_weight_grams ? `${order.package_weight_grams}g` : null,
+                      order.package_length_cm && order.package_breadth_cm && order.package_height_cm
+                        ? `${order.package_length_cm}×${order.package_breadth_cm}×${order.package_height_cm}cm`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </strong>
+                </span>
+              )}
             </div>
             {order.delivery_note && (
               <div className="text-muted">Delivery note: {order.delivery_note}</div>
@@ -1226,19 +1308,48 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
               </div>
 
               {fulfillMode === 'automated' ? (
-                <div>
-                  <p className="text-xs text-muted" style={{ marginBottom: 'var(--space-3)' }}>
-                    Creates AWB via your active automated courier (Delhivery / Shiprocket) and automatically emails the tracking link to the customer.
-                  </p>
-                  <button
-                    className={`btn btn-primary ${actionLoading === 'ship' ? 'btn-loading' : ''}`}
-                    onClick={() => handleAction('ship')}
-                    disabled={!!actionLoading}
-                    style={{ width: '100%' }}
-                  >
-                    CREATE AUTOMATED SHIPMENT
-                  </button>
-                </div>
+                <AutomatedRateBookingPanel
+                  orderId={id}
+                  defaultMetrics={defaultPackageMetrics}
+                  actionLoading={actionLoading}
+                  onBookQuote={async (payload: BookShipmentPayload) => {
+                    if (actionLoading || !order) return;
+                    const loadKey =
+                      payload.provider && payload.courier_id
+                        ? `ship:${payload.provider}:${payload.courier_id}`
+                        : payload.provider && payload.shipping_mode
+                          ? `ship:${payload.provider}:delhivery_${payload.shipping_mode === 'Express' ? 'e' : 's'}`
+                          : 'ship';
+                    setActionLoading(loadKey);
+                    try {
+                      const res = await fetch(`/api/admin/orders/${id}/ship`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          mode: 'automated',
+                          ...payload,
+                        }),
+                      });
+                      const data = await res.json();
+                      if (!data.success) {
+                        await fetchShipmentData();
+                        showToast(data.error || 'Shipment booking failed', 'error');
+                        return;
+                      }
+                      showToast(
+                        data.tracking_id
+                          ? `Booked & shipped! AWB: ${data.tracking_id}`
+                          : 'Shipment created successfully',
+                        'success',
+                      );
+                      await Promise.all([fetchOrder(), fetchShipmentData()]);
+                    } catch {
+                      showToast('Network error while booking shipment', 'error');
+                    } finally {
+                      setActionLoading('');
+                    }
+                  }}
+                />
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
                   <div>

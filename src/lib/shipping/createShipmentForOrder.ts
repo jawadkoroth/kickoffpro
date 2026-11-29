@@ -22,7 +22,9 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logEvent } from '@/lib/log';
 import { getActiveProvider, getActiveProviderConfig } from './registry';
-import type { ShipmentRequest, ShipmentResponse } from './types';
+import { DelhiveryProvider } from './delhivery';
+import { ShiprocketProvider } from './shiprocket';
+import type { ProviderConfig, ShipmentRequest, ShipmentResponse } from './types';
 
 export interface CreateShipmentForOrderInput {
   /** Stable per-(order, attempt) idempotency key. Pass order_id for attempt 1. */
@@ -31,6 +33,14 @@ export interface CreateShipmentForOrderInput {
   orderNumber: string;
   attemptNumber?: number;
   req: ShipmentRequest;
+  /** Optional explicit provider config when admin chooses a specific provider/rate */
+  providerConfig?: ProviderConfig | null;
+  bookedMeta?: {
+    courierName?: string;
+    courierId?: string;
+    shippingMode?: string;
+    rateInr?: number;
+  };
 }
 
 export interface CreateShipmentForOrderResult {
@@ -50,11 +60,16 @@ export interface CreateShipmentForOrderResult {
 export async function createShipmentForOrder(
   input: CreateShipmentForOrderInput,
 ): Promise<CreateShipmentForOrderResult | null> {
-  const provider = await getActiveProvider();
+  const explicitCfg = input.providerConfig;
+  const provider = explicitCfg
+    ? explicitCfg.name === 'shiprocket'
+      ? new ShiprocketProvider(explicitCfg)
+      : new DelhiveryProvider(explicitCfg)
+    : await getActiveProvider();
   if (!provider) return null;
 
-  const config = await getActiveProviderConfig();
-  if (!config) return null;
+  const config = explicitCfg ?? (await getActiveProviderConfig());
+  if (!config || !config.id) return null;
 
   const supabase = createAdminClient();
   const attemptNumber = input.attemptNumber ?? 1;
@@ -230,6 +245,13 @@ export async function createShipmentForOrder(
       status: 'shipment_created',
       tracking_id: trackingId,
       label_url: labelUrl,
+      length_cm: input.req.product.length_cm ?? null,
+      breadth_cm: input.req.product.breadth_cm ?? null,
+      height_cm: input.req.product.height_cm ?? null,
+      booked_courier_name: input.bookedMeta?.courierName ?? null,
+      booked_courier_id: input.bookedMeta?.courierId ?? null,
+      booked_shipping_mode: input.bookedMeta?.shippingMode ?? null,
+      booked_rate_inr: input.bookedMeta?.rateInr ?? null,
       raw_create_response: providerResponse.raw_response as object,
       latency_ms: latencyMs,
       last_provider_event_at: new Date().toISOString(),

@@ -74,6 +74,7 @@ const READ_COLUMNS = [
   'id',
   'provider_enabled',
   'provider_name',
+  'eta_provider',
   'api_url',
   'auth_email',
   'pickup_name',
@@ -171,13 +172,14 @@ export async function GET() {
   // pickup names, and credentials without overwriting each other.
   const { data: providerRows } = await (auth.supabase || auth.serverSupabase)
     .from('shipping_providers')
-    .select('name, is_active, api_url, api_key, auth_email, auth_password_encrypted, webhook_secret, pickup_name')
+    .select('name, is_active, is_enabled, api_url, api_key, auth_email, auth_password_encrypted, webhook_secret, pickup_name')
     .in('name', ['delhivery', 'shiprocket']);
 
   const providers: Record<string, Record<string, unknown>> = {};
   for (const row of providerRows ?? []) {
     providers[row.name] = {
       is_active: Boolean(row.is_active),
+      is_enabled: Boolean(row.is_enabled ?? row.is_active),
       api_url: row.api_url ?? '',
       api_key_set: typeof row.api_key === 'string' && row.api_key.trim().length > 0,
       auth_email: row.auth_email ?? '',
@@ -228,6 +230,8 @@ export async function GET() {
 
 interface PatchBody {
   target_provider?: string;
+  is_enabled?: boolean;
+  eta_provider?: string;
   provider_enabled?: boolean;
   provider_name?: string;
   api_url?: string;
@@ -280,6 +284,10 @@ export async function PATCH(req: NextRequest) {
     update.provider_enabled = body.provider_enabled;
   if (typeof body.provider_name === 'string' && body.provider_name.trim())
     update.provider_name = body.provider_name.trim();
+  if (typeof body.eta_provider === 'string' && (body.eta_provider === 'delhivery' || body.eta_provider === 'shiprocket')) {
+    update.eta_provider = body.eta_provider;
+    update.provider_name = body.eta_provider;
+  }
   if (typeof body.api_url === 'string')
     update.api_url = toStringOrNull(body.api_url);
 
@@ -484,52 +492,69 @@ export async function PATCH(req: NextRequest) {
         typeof body.target_provider === 'string' && body.target_provider.trim()
           ? body.target_provider.trim().toLowerCase()
           : (finalSettings.provider_name ?? 'delhivery');
-      const providerUpdate: Record<string, any> = {
-        name: targetProvider,
-        is_active: Boolean(finalSettings.provider_enabled) && finalSettings.provider_name === targetProvider,
-        environment: 'live',
-        api_url: (typeof body.api_url === 'string' ? body.api_url.trim() : finalSettings.api_url) ?? null,
-        auth_email: (typeof body.auth_email === 'string' ? body.auth_email.trim() : finalSettings.auth_email) ?? null,
-        pickup_name: (typeof body.pickup_name === 'string' ? body.pickup_name.trim() : finalSettings.pickup_name) ?? null,
-        pickup_phone: finalSettings.pickup_phone ?? null,
-        pickup_line1: finalSettings.pickup_address_line1 ?? null,
-        pickup_line2: finalSettings.pickup_address_line2 ?? null,
-        pickup_city: finalSettings.pickup_city ?? null,
-        pickup_state: finalSettings.pickup_state ?? null,
-        pickup_pincode: finalSettings.pickup_pincode ?? null,
-        features_cod: finalSettings.cod_enabled ?? true,
-      };
-      if (typeof body.api_key === 'string' && body.api_key.trim().length > 0) {
-        providerUpdate.api_key = body.api_key.trim();
-      } else if (targetProvider === finalSettings.provider_name && finalSettings.api_key) {
-        providerUpdate.api_key = finalSettings.api_key;
-      }
-      if (typeof body.auth_password === 'string' && body.auth_password.trim().length > 0) {
-        providerUpdate.auth_password_encrypted = body.auth_password.trim();
-      } else if (targetProvider === finalSettings.provider_name && finalSettings.auth_password) {
-        providerUpdate.auth_password_encrypted = finalSettings.auth_password;
-      }
-      if (typeof body.webhook_secret === 'string' && body.webhook_secret.trim().length > 0) {
-        providerUpdate.webhook_secret = body.webhook_secret.trim();
-      } else if (targetProvider === finalSettings.provider_name && finalSettings.webhook_secret) {
-        providerUpdate.webhook_secret = finalSettings.webhook_secret;
-      }
-      // If Shiprocket auth credentials changed, clear cached JWT so next call logs in cleanly
-      if (targetProvider === 'shiprocket' && (body.auth_email !== undefined || body.auth_password)) {
-        providerUpdate.token = null;
-        providerUpdate.token_expires_at = null;
+      const etaProvider =
+        (finalSettings.eta_provider as string | null) ||
+        (finalSettings.provider_name as string | null) ||
+        'delhivery';
+
+      const targetEnabled =
+        typeof body.is_enabled === 'boolean'
+          ? body.is_enabled
+          : Boolean(finalSettings.provider_enabled) && finalSettings.provider_name === targetProvider;
+
+      // Only update per-provider credentials when saving a specific provider (not just switching ETA selector)
+      if (!body.eta_provider || body.target_provider) {
+        const providerUpdate: Record<string, any> = {
+          name: targetProvider,
+          is_enabled: targetEnabled,
+          environment: 'live',
+          api_url: (typeof body.api_url === 'string' ? body.api_url.trim() : finalSettings.api_url) ?? null,
+          auth_email: (typeof body.auth_email === 'string' ? body.auth_email.trim() : finalSettings.auth_email) ?? null,
+          pickup_name: (typeof body.pickup_name === 'string' ? body.pickup_name.trim() : finalSettings.pickup_name) ?? null,
+          pickup_phone: finalSettings.pickup_phone ?? null,
+          pickup_line1: finalSettings.pickup_address_line1 ?? null,
+          pickup_line2: finalSettings.pickup_address_line2 ?? null,
+          pickup_city: finalSettings.pickup_city ?? null,
+          pickup_state: finalSettings.pickup_state ?? null,
+          pickup_pincode: finalSettings.pickup_pincode ?? null,
+          features_cod: finalSettings.cod_enabled ?? true,
+        };
+        if (typeof body.api_key === 'string' && body.api_key.trim().length > 0) {
+          providerUpdate.api_key = body.api_key.trim();
+        } else if (targetProvider === finalSettings.provider_name && finalSettings.api_key) {
+          providerUpdate.api_key = finalSettings.api_key;
+        }
+        if (typeof body.auth_password === 'string' && body.auth_password.trim().length > 0) {
+          providerUpdate.auth_password_encrypted = body.auth_password.trim();
+        } else if (targetProvider === finalSettings.provider_name && finalSettings.auth_password) {
+          providerUpdate.auth_password_encrypted = finalSettings.auth_password;
+        }
+        if (typeof body.webhook_secret === 'string' && body.webhook_secret.trim().length > 0) {
+          providerUpdate.webhook_secret = body.webhook_secret.trim();
+        } else if (targetProvider === finalSettings.provider_name && finalSettings.webhook_secret) {
+          providerUpdate.webhook_secret = finalSettings.webhook_secret;
+        }
+        if (targetProvider === 'shiprocket' && (body.auth_email !== undefined || body.auth_password)) {
+          providerUpdate.token = null;
+          providerUpdate.token_expires_at = null;
+        }
+
+        await (auth.supabase || auth.serverSupabase)
+          .from('shipping_providers')
+          .upsert(providerUpdate, { onConflict: 'name' });
       }
 
-      const { data: upsertedProvider } = await (auth.supabase || auth.serverSupabase)
+      // Activate whichever provider is set as Storefront Pincode ETA Default
+      const { data: etaRow } = await (auth.supabase || auth.serverSupabase)
         .from('shipping_providers')
-        .upsert(providerUpdate, { onConflict: 'name' })
         .select('id')
+        .eq('name', etaProvider)
         .maybeSingle();
 
-      if (upsertedProvider?.id && finalSettings.provider_enabled && finalSettings.provider_name === targetProvider) {
+      if (etaRow?.id) {
         try {
           await (auth.supabase || auth.serverSupabase).rpc('activate_shipping_provider', {
-            p_provider_id: upsertedProvider.id,
+            p_provider_id: etaRow.id,
           });
         } catch (rpcErr) {
           console.warn('[ACTIVATE_SHIPPING_PROVIDER_RPC_WARN]', rpcErr);

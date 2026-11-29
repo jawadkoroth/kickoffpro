@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import MediaUploader from '@/components/admin/MediaUploader';
 import ColorGroupCard from '@/components/admin/ColorGroupCard';
+import ShippingDimensionsCard from '@/components/admin/ShippingDimensionsCard';
 import ProductVideoManager from '@/components/admin/ProductVideoManager';
 import QualityHighlightsEditor from '@/components/admin/QualityHighlightsEditor';
 import { normalizeSlug, getUniqueSlug } from '@/lib/slug';
@@ -45,6 +46,10 @@ export default function AdminNewProduct() {
   const [colorName, setColorName] = useState('');
   const [colorHex, setColorHex] = useState('');
   const [colorSecondaryHex, setColorSecondaryHex] = useState('');
+  const [weightGrams, setWeightGrams] = useState('300');
+  const [lengthCm, setLengthCm] = useState('26');
+  const [breadthCm, setBreadthCm] = useState('20');
+  const [heightCm, setHeightCm] = useState('3');
   const colorsManuallyEditedRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -111,6 +116,10 @@ export default function AdminNewProduct() {
         color_name: colorName.trim() || null,
         color_hex: normalizeHexColor(colorHex),
         color_secondary_hex: normalizeHexColor(colorSecondaryHex),
+        weight_grams: Math.max(1, Math.round(Number(weightGrams) || 300)),
+        length_cm: Math.max(0.1, Number(lengthCm) || 26),
+        breadth_cm: Math.max(0.1, Number(breadthCm) || 20),
+        height_cm: Math.max(0.1, Number(heightCm) || 3),
       })
       .select('id')
       .single();
@@ -451,6 +460,19 @@ export default function AdminNewProduct() {
             if (patch.colorName !== undefined) setColorName(patch.colorName);
             if (patch.colorHex !== undefined) setColorHex(patch.colorHex);
             if (patch.colorSecondaryHex !== undefined) setColorSecondaryHex(patch.colorSecondaryHex);
+          }}
+        />
+
+        <ShippingDimensionsCard
+          weightGrams={weightGrams}
+          lengthCm={lengthCm}
+          breadthCm={breadthCm}
+          heightCm={heightCm}
+          onChange={(patch) => {
+            if (patch.weightGrams !== undefined) setWeightGrams(patch.weightGrams);
+            if (patch.lengthCm !== undefined) setLengthCm(patch.lengthCm);
+            if (patch.breadthCm !== undefined) setBreadthCm(patch.breadthCm);
+            if (patch.heightCm !== undefined) setHeightCm(patch.heightCm);
           }}
         />
 

@@ -2,8 +2,17 @@ export interface ShipmentRequest {
   order_number: string;
   customer: { name: string; phone: string; email?: string };
   address: { line1: string; line2?: string; city: string; state: string; pincode: string };
-  product: { name: string; quantity: number; weight_grams: number };
+  product: {
+    name: string;
+    quantity: number;
+    weight_grams: number;
+    length_cm?: number;
+    breadth_cm?: number;
+    height_cm?: number;
+  };
   payment: { method: 'cod' | 'prepaid'; cod_amount_paise?: number; total_amount_paise?: number };
+  preferred_courier_id?: string | number;
+  shipping_mode?: 'Surface' | 'Express';
 }
 
 export interface ShipmentResponse {
@@ -70,6 +79,8 @@ export interface NormalisedShipmentEvent {
 export interface ProviderConfig {
   id: string;
   name: string;
+  is_enabled?: boolean;
+  is_active?: boolean;
   environment: 'sandbox' | 'live';
   api_url: string | null;
   api_key: string | null;
