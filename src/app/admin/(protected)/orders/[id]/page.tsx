@@ -9,7 +9,11 @@ import { TrackingTimeline, type TrackingScanItem } from '@/components/orders/Tra
 import { ShipmentTimeline } from '@/components/ShipmentTimeline';
 import { ProviderResponsePanel } from '@/components/ProviderResponsePanel';
 import AutomatedRateBookingPanel, { type BookShipmentPayload } from '@/components/admin/AutomatedRateBookingPanel';
+import PackingThumbnail from '@/components/admin/PackingThumbnail';
 import AdminNotes from '@/components/admin/AdminNotes';
+import { getPublicUrl } from '@/lib/media';
+import { resolveCategoryLabel } from '@/lib/catalog/categories';
+import { getSwatchBackground, normalizeHexColor } from '@/lib/catalog/colorSwatches';
 import {
   calculateOrderPackageMetrics,
   type OrderPackageMetrics,
@@ -23,6 +27,21 @@ import {
   resolveTrackingUrl,
 } from '@/lib/shipping/couriers';
 
+interface HydratedProductMeta {
+  name?: string | null;
+  slug?: string | null;
+  imageUrl?: string | null;
+  category?: string | null;
+  variety?: string | null;
+  color_name?: string | null;
+  color_hex?: string | null;
+  color_secondary_hex?: string | null;
+  weight_grams?: number | null;
+  length_cm?: number | null;
+  breadth_cm?: number | null;
+  height_cm?: number | null;
+}
+
 interface OrderLine {
   id: string;
   product_id: string;
@@ -32,12 +51,15 @@ interface OrderLine {
   unit_price_paise: number;
   subtotal_paise: number;
   image_url: string | null;
+  product_meta?: HydratedProductMeta | null;
 }
 
 interface Order {
   id: string;
   order_number: string;
   product_id?: string | null;
+  product_name?: string | null;
+  size?: string | null;
   quantity?: number;
   subtotal_paise: number;
   discount_paise: number;
@@ -150,6 +172,7 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
 
   // Dual fulfillment state (Option A: Automated courier vs Option B: Manual / India Post)
   const [fulfillMode, setFulfillMode] = useState<'automated' | 'manual'>('automated');
+  const [productMetaById, setProductMetaById] = useState<Record<string, HydratedProductMeta>>({});
   const [defaultPackageMetrics, setDefaultPackageMetrics] = useState<OrderPackageMetrics>(() =>
     calculateOrderPackageMetrics([]),
   );
@@ -194,52 +217,106 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
         .select('id, product_id, product_name, size, quantity, unit_price_paise, subtotal_paise, image_url')
         .eq('order_id', id)
         .order('created_at', { ascending: true });
-      const typedLines = (itemRows ?? []) as OrderLine[];
-      setLines(typedLines);
+      const rawLines = (itemRows ?? []) as OrderLine[];
 
-      // Compute aggregated package metrics (sum weights + tare, max L/B, stacked H)
-      const pkgInputs: PackageLineItemInput[] = [];
+      // Collect all referenced product_ids (order_items, legacy order.product_id, return_items)
+      const returnProductIds = Array.isArray(data.return_items)
+        ? (data.return_items as Array<{ product_id?: string }>).map((ri) => ri.product_id)
+        : [];
       const pidList = Array.from(
         new Set(
-          (typedLines.length > 0
-            ? typedLines.map((l) => l.product_id)
-            : [data.product_id]
-          ).filter((pid): pid is string => Boolean(pid)),
+          [
+            ...rawLines.map((l) => l.product_id),
+            data.product_id,
+            ...returnProductIds,
+          ].filter((pid): pid is string => Boolean(pid)),
         ),
       );
+
+      const metaRecord: Record<string, HydratedProductMeta> = {};
       if (pidList.length > 0) {
         const { data: prodRows } = await supabase
           .from('products')
-          .select('id, weight_grams, length_cm, breadth_cm, height_cm')
+          .select(
+            'id, name, slug, images, category, variety, color_name, color_hex, color_secondary_hex, weight_grams, length_cm, breadth_cm, height_cm',
+          )
           .in('id', pidList);
-        const prodMap = new Map(
-          (prodRows ?? []).map((p: any) => [
-            p.id,
-            p as { weight_grams?: number; length_cm?: number; breadth_cm?: number; height_cm?: number },
-          ]),
-        );
-        if (typedLines.length > 0) {
-          for (const line of typedLines) {
-            const p = prodMap.get(line.product_id);
-            pkgInputs.push({
-              quantity: line.quantity ?? 1,
-              weight_grams: p?.weight_grams,
-              length_cm: p?.length_cm,
-              breadth_cm: p?.breadth_cm,
-              height_cm: p?.height_cm,
-            });
-          }
-        } else if (data.product_id) {
-          const p = prodMap.get(data.product_id);
-          pkgInputs.push({
-            quantity: data.quantity ?? 1,
-            weight_grams: p?.weight_grams,
-            length_cm: p?.length_cm,
-            breadth_cm: p?.breadth_cm,
-            height_cm: p?.height_cm,
-          });
+
+        for (const p of (prodRows ?? []) as Array<{
+          id: string;
+          name?: string | null;
+          slug?: string | null;
+          images?: unknown;
+          category?: string | null;
+          variety?: string | null;
+          color_name?: string | null;
+          color_hex?: string | null;
+          color_secondary_hex?: string | null;
+          weight_grams?: number | null;
+          length_cm?: number | null;
+          breadth_cm?: number | null;
+          height_cm?: number | null;
+        }>) {
+          const imgs = Array.isArray(p.images) ? (p.images as string[]) : [];
+          const primaryImg = imgs[0] ? getPublicUrl(imgs[0]) : null;
+          metaRecord[p.id] = {
+            name: p.name ?? null,
+            slug: p.slug ?? null,
+            imageUrl: primaryImg,
+            category: p.category ? resolveCategoryLabel(p.category) : null,
+            variety: p.variety ?? null,
+            color_name: p.color_name ?? null,
+            color_hex: normalizeHexColor(p.color_hex),
+            color_secondary_hex: normalizeHexColor(p.color_secondary_hex),
+            weight_grams: p.weight_grams ?? null,
+            length_cm: p.length_cm ?? null,
+            breadth_cm: p.breadth_cm ?? null,
+            height_cm: p.height_cm ?? null,
+          };
         }
       }
+      setProductMetaById(metaRecord);
+
+      let hydratedLines: OrderLine[] = rawLines.map((line) => {
+        const meta = metaRecord[line.product_id] ?? null;
+        const resolvedImg = (line.image_url ? getPublicUrl(line.image_url) : '') || meta?.imageUrl || null;
+        return {
+          ...line,
+          image_url: resolvedImg,
+          product_meta: meta,
+        };
+      });
+
+      // Graceful legacy single-item fallback if order_items is empty
+      if (hydratedLines.length === 0 && (data.product_id || data.product_name)) {
+        const meta = data.product_id ? metaRecord[data.product_id] ?? null : null;
+        const qty = Math.max(1, Number(data.quantity) || 1);
+        const subtotal = Number(data.subtotal_paise ?? data.total_paise ?? 0);
+        hydratedLines = [
+          {
+            id: `legacy-${id}`,
+            product_id: data.product_id || '',
+            product_name: data.product_name || meta?.name || 'Product',
+            size: data.size || '—',
+            quantity: qty,
+            unit_price_paise: Math.round(subtotal / qty),
+            subtotal_paise: subtotal,
+            image_url: meta?.imageUrl ?? null,
+            product_meta: meta,
+          },
+        ];
+      }
+
+      setLines(hydratedLines);
+
+      // Compute aggregated package metrics (sum weights + tare, max L/B, stacked H)
+      const pkgInputs: PackageLineItemInput[] = hydratedLines.map((line) => ({
+        quantity: line.quantity ?? 1,
+        weight_grams: line.product_meta?.weight_grams,
+        length_cm: line.product_meta?.length_cm,
+        breadth_cm: line.product_meta?.breadth_cm,
+        height_cm: line.product_meta?.height_cm,
+      }));
       setDefaultPackageMetrics(calculateOrderPackageMetrics(pkgInputs));
     }
     setLoading(false);
@@ -620,52 +697,164 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
           {Array.isArray(order.return_items) && order.return_items.length > 0 && (
             <div
               style={{
-                background: '#0F172A',
-                borderRadius: 'var(--radius-sm)',
-                padding: '10px 12px',
+                background: '#FFFFFF',
+                borderRadius: 8,
+                padding: '12px 14px',
                 marginBottom: 'var(--space-3)',
-                border: '1px solid rgba(255,255,255,0.12)',
-                color: '#F8FAFC',
-                fontSize: '0.8125rem',
+                border: '1px solid #E2E8F0',
+                color: '#0F172A',
               }}
             >
-              <div style={{ fontWeight: 700, marginBottom: 6, color: '#FDE047' }}>
+              <div
+                style={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: '#64748B',
+                  marginBottom: 8,
+                }}
+              >
                 Selected Return Items ({order.return_items.length})
               </div>
-              {order.return_items.map((ri) => (
-                <div
-                  key={ri.order_item_id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '4px 0',
-                    borderTop: '1px solid rgba(255,255,255,0.08)',
-                  }}
-                >
-                  <span>
-                    {ri.title} (Qty {ri.quantity}) —{' '}
-                    {order.return_type === 'exchange' && ri.requested_size ? (
-                      <strong style={{ color: '#93C5FD' }}>
-                        Size {ri.current_size} → {ri.requested_size}
-                      </strong>
-                    ) : (
-                      <span>Size {ri.current_size}</span>
-                    )}
-                  </span>
-                  <span style={{ fontWeight: 600 }}>{formatPrice(ri.subtotal_paise)}</span>
-                </div>
-              ))}
+              {order.return_items.map((ri, rIdx) => {
+                const meta = productMetaById[ri.product_id];
+                const matchingLine = lines.find((l) => l.product_id === ri.product_id);
+                const thumbSrc = meta?.imageUrl || matchingLine?.image_url || null;
+                const swatchHex = meta?.color_hex ?? null;
+                const swatchSecondary = meta?.color_secondary_hex ?? null;
+                const colorLabel = meta?.color_name ?? null;
+                return (
+                  <div
+                    key={ri.order_item_id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      paddingTop: rIdx === 0 ? 4 : 10,
+                      paddingBottom: 10,
+                      borderTop: rIdx === 0 ? 'none' : '1px solid #E2E8F0',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                      <PackingThumbnail
+                        src={thumbSrc}
+                        alt={ri.title}
+                        width={44}
+                        height={44}
+                        href={meta?.slug ? `/product/${meta.slug}` : undefined}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0F172A' }}>
+                          {ri.title}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                          {(swatchHex || colorLabel) && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '2px 7px',
+                                borderRadius: 5,
+                                background: '#F8FAFC',
+                                border: '1px solid #E2E8F0',
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                color: '#0F172A',
+                              }}
+                            >
+                              {swatchHex && (
+                                <span
+                                  style={{
+                                    width: 12,
+                                    height: 12,
+                                    borderRadius: '50%',
+                                    background: getSwatchBackground(swatchHex, swatchSecondary),
+                                    boxShadow: 'inset 0 0 0 1px rgba(15,23,42,0.16)',
+                                    display: 'inline-block',
+                                    flexShrink: 0,
+                                  }}
+                                />
+                              )}
+                              <span>{colorLabel || swatchHex}</span>
+                            </span>
+                          )}
+                          {order.return_type === 'exchange' && ri.requested_size ? (
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 5,
+                                background: '#EFF6FF',
+                                border: '1px solid #BFDBFE',
+                                color: '#1D4ED8',
+                                fontSize: '0.6875rem',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              SIZE {ri.current_size} → SIZE {ri.requested_size}
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 5,
+                                background: '#F1F5F9',
+                                border: '1px solid #CBD5E1',
+                                color: '#0F172A',
+                                fontSize: '0.6875rem',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              SIZE {ri.current_size}
+                            </span>
+                          )}
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              borderRadius: 5,
+                              background: ri.quantity > 1 ? '#FEF3C7' : '#F8FAFC',
+                              border: `1px solid ${ri.quantity > 1 ? '#F59E0B' : '#E2E8F0'}`,
+                              color: ri.quantity > 1 ? '#9A3412' : '#475569',
+                              fontSize: '0.6875rem',
+                              fontWeight: ri.quantity > 1 ? 800 : 600,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            QTY {ri.quantity}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        color: '#0F172A',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {formatPrice(ri.subtotal_paise)}
+                    </div>
+                  </div>
+                );
+              })}
               {order.return_type === 'refund' && typeof order.estimated_refund_paise === 'number' && (
                 <div
                   style={{
                     marginTop: 6,
-                    paddingTop: 6,
-                    borderTop: '1px solid rgba(255,255,255,0.16)',
+                    paddingTop: 8,
+                    borderTop: '1px solid #E2E8F0',
                     display: 'flex',
                     justifyContent: 'space-between',
+                    fontSize: '0.8125rem',
                     fontWeight: 700,
-                    color: '#4ADE80',
+                    color: '#15803D',
+                    fontVariantNumeric: 'tabular-nums',
                   }}
                 >
                   <span>Calculated Refund Amount (Selected Items)</span>
@@ -926,70 +1115,300 @@ export default function AdminOrderDetail({ params }: { params: Promise<{ id: str
         <p className="text-sm">{order.shipping_address.city}, {order.shipping_address.state} {order.shipping_address.pincode}</p>
       </div>
 
-      {/* Items — multi-line aware. Each line on its own row with
-          name · size · qty and the line subtotal so admin can
-          reconcile against payment-gateway totals at a glance. */}
-      <div className="card" style={{ marginBottom: 'var(--space-4)' }}>
-        <p className="input-label" style={{ marginBottom: 'var(--space-3)' }}>
-          {lines.length > 1 ? `Items (${lines.length})` : 'Item'}
-        </p>
+      {/* Packing-First Items Card */}
+      <div className="card" style={{ marginBottom: 'var(--space-4)', border: '1px solid #E2E8F0' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            paddingBottom: 12,
+            borderBottom: '1px solid #E2E8F0',
+            marginBottom: 4,
+          }}
+        >
+          <p className="input-label" style={{ margin: 0, color: '#0F172A' }}>
+            ITEMS
+          </p>
+          {lines.length > 0 && (() => {
+            const totalPieces = lines.reduce((sum, l) => sum + (l.quantity || 1), 0);
+            return (
+              <span
+                style={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.05em',
+                  padding: '3px 9px',
+                  borderRadius: 6,
+                  background: totalPieces > 1 ? '#FEF3C7' : '#F1F5F9',
+                  border: `1px solid ${totalPieces > 1 ? '#F59E0B' : '#E2E8F0'}`,
+                  color: totalPieces > 1 ? '#9A3412' : '#475569',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {totalPieces} {totalPieces === 1 ? 'PIECE' : 'PIECES'}
+              </span>
+            );
+          })()}
+        </div>
+
         {lines.length === 0 ? (
-          <p className="text-sm text-muted">No line items.</p>
+          <p className="text-sm text-muted" style={{ padding: '12px 0', margin: 0 }}>
+            No line items found.
+          </p>
         ) : (
-          lines.map((line, idx) => (
-            <div
-              key={line.id}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'baseline',
-                gap: 'var(--space-3)',
-                paddingTop: idx === 0 ? 0 : 'var(--space-2)',
-                marginTop: idx === 0 ? 0 : 'var(--space-2)',
-                borderTop: idx === 0 ? 'none' : '1px solid var(--border-color)',
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontWeight: 500 }}>{line.product_name}</p>
-                <p className="text-xs text-muted">
-                  Size {line.size} · Qty {line.quantity}
-                </p>
-              </div>
-              <p style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
-                {formatPrice(line.subtotal_paise)}
-              </p>
-            </div>
-          ))
+          <div>
+            {lines.map((line, idx) => {
+              const meta = line.product_meta;
+              const fitCategoryLine = [meta?.category, meta?.variety].filter(Boolean).join(' · ');
+              const hasColorInfo = Boolean(meta?.color_hex || meta?.color_name);
+              const isMultiQty = (line.quantity || 1) > 1;
+              return (
+                <div
+                  key={line.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 14,
+                    padding: '14px 0',
+                    borderTop: idx === 0 ? 'none' : '1px solid #E2E8F0',
+                  }}
+                >
+                  {/* Left: Product Thumbnail */}
+                  <PackingThumbnail
+                    src={line.image_url}
+                    alt={line.product_name}
+                    width={64}
+                    height={76}
+                    href={meta?.slug ? `/product/${meta.slug}` : undefined}
+                  />
+
+                  {/* Center: Product Identity & Packing Specs */}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: '0.9375rem',
+                        fontWeight: 600,
+                        color: '#0F172A',
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {line.product_name}
+                    </div>
+
+                    {fitCategoryLine && (
+                      <div
+                        style={{
+                          fontSize: '0.75rem',
+                          color: '#64748B',
+                          marginTop: 2,
+                        }}
+                      >
+                        {fitCategoryLine}
+                      </div>
+                    )}
+
+                    {/* Structured Packing Attribute Row */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: 6,
+                        marginTop: 8,
+                      }}
+                    >
+                      {hasColorInfo && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '3px 9px',
+                            borderRadius: 6,
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            color: '#0F172A',
+                          }}
+                        >
+                          {meta?.color_hex && (
+                            <span
+                              style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: '50%',
+                                background: getSwatchBackground(
+                                  meta.color_hex,
+                                  meta.color_secondary_hex,
+                                ),
+                                boxShadow: 'inset 0 0 0 1px rgba(15,23,42,0.16)',
+                                display: 'inline-block',
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <span>{meta?.color_name || meta?.color_hex}</span>
+                        </span>
+                      )}
+
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 6,
+                          background: '#F1F5F9',
+                          border: '1px solid #CBD5E1',
+                          color: '#0F172A',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        SIZE {line.size}
+                      </span>
+
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 6,
+                          background: isMultiQty ? '#FEF3C7' : '#F8FAFC',
+                          border: `1px solid ${isMultiQty ? '#F59E0B' : '#E2E8F0'}`,
+                          color: isMultiQty ? '#9A3412' : '#475569',
+                          fontSize: '0.75rem',
+                          fontWeight: isMultiQty ? 800 : 600,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        QTY {line.quantity}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Right: Line Pricing */}
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div
+                      style={{
+                        fontSize: '0.9375rem',
+                        fontWeight: 600,
+                        color: '#0F172A',
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {formatPrice(line.subtotal_paise)}
+                    </div>
+                    {isMultiQty && (
+                      <div
+                        style={{
+                          fontSize: '0.75rem',
+                          color: '#64748B',
+                          marginTop: 2,
+                          fontVariantNumeric: 'tabular-nums',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {formatPrice(line.unit_price_paise)} × {line.quantity}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
-        {order.coupon_code && <p className="text-xs text-muted" style={{ marginTop: 'var(--space-3)' }}>Coupon: {order.coupon_code}</p>}
+
+        {order.coupon_code && (
+          <div
+            style={{
+              marginTop: 8,
+              paddingTop: 10,
+              borderTop: '1px solid #E2E8F0',
+              fontSize: '0.75rem',
+              color: '#64748B',
+            }}
+          >
+            Applied Coupon: <strong style={{ color: '#0F172A', fontFamily: 'monospace' }}>{order.coupon_code}</strong>
+          </div>
+        )}
       </div>
 
       {/* Totals breakdown */}
-      <div className="card" style={{ marginBottom: 'var(--space-4)' }}>
-        <p className="input-label" style={{ marginBottom: 'var(--space-3)' }}>Totals</p>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem', marginBottom: 4 }}>
-          <span className="text-muted">Subtotal</span>
-          <span>{formatPrice(order.subtotal_paise)}</span>
+      <div className="card" style={{ marginBottom: 'var(--space-4)', border: '1px solid #E2E8F0' }}>
+        <p className="input-label" style={{ marginBottom: 'var(--space-3)', color: '#0F172A' }}>
+          TOTALS
+        </p>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            fontSize: '0.875rem',
+            marginBottom: 6,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          <span style={{ color: '#64748B' }}>Subtotal</span>
+          <span style={{ color: '#0F172A' }}>{formatPrice(order.subtotal_paise)}</span>
         </div>
         {order.discount_paise > 0 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem', marginBottom: 4 }}>
-            <span className="text-muted">Discount{order.coupon_code ? ` (${order.coupon_code})` : ''}</span>
-            <span>− {formatPrice(order.discount_paise)}</span>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: '0.875rem',
+              marginBottom: 6,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <span style={{ color: '#64748B' }}>
+              Discount{order.coupon_code ? ` (${order.coupon_code})` : ''}
+            </span>
+            <span style={{ color: '#15803D', fontWeight: 500 }}>− {formatPrice(order.discount_paise)}</span>
           </div>
         )}
         {(order.shipping_paise ?? 0) > 0 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem', marginBottom: 4 }}>
-            <span className="text-muted">Shipping</span>
-            <span>{formatPrice(order.shipping_paise ?? 0)}</span>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: '0.875rem',
+              marginBottom: 6,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <span style={{ color: '#64748B' }}>Shipping</span>
+            <span style={{ color: '#0F172A' }}>{formatPrice(order.shipping_paise ?? 0)}</span>
           </div>
         )}
         {(order.cod_fee_paise ?? 0) > 0 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem', marginBottom: 4 }}>
-            <span className="text-muted">COD fee</span>
-            <span>{formatPrice(order.cod_fee_paise ?? 0)}</span>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: '0.875rem',
+              marginBottom: 6,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <span style={{ color: '#64748B' }}>COD fee</span>
+            <span style={{ color: '#0F172A' }}>{formatPrice(order.cod_fee_paise ?? 0)}</span>
           </div>
         )}
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, marginTop: 'var(--space-2)', paddingTop: 'var(--space-2)', borderTop: '1px solid var(--border-color)' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            fontWeight: 700,
+            fontSize: '0.9375rem',
+            color: '#0F172A',
+            marginTop: 10,
+            paddingTop: 10,
+            borderTop: '1px solid #E2E8F0',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
           <span>Total</span>
           <span>{formatPrice(order.total_paise)}</span>
         </div>

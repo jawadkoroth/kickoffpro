@@ -83,17 +83,17 @@ export function ShipmentDetailPanel({ shipment, orderNumber }: ShipmentDetailPan
   if (!shipment) {
     return (
       <div style={{
-        padding: 'var(--space-5)',
-        background: 'var(--bg-input)',
-        borderRadius: 'var(--radius-sm)',
-        border: '1px solid var(--border-color)',
+        padding: '18px 20px',
+        background: '#F8FAFC',
+        borderRadius: 7,
+        border: '1px solid #E2E8F0',
         textAlign: 'center',
       }}>
-        <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, marginBottom: 8 }}>
-          No shipment created for this order
+        <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0F172A', margin: 0, marginBottom: 4 }}>
+          No shipment created yet
         </p>
-        <p style={{ fontSize: '0.625rem', color: 'var(--text-muted)', margin: 0 }}>
-          Click "CREATE SHIPMENT" to initiate fulfillment
+        <p style={{ fontSize: '0.75rem', color: '#64748B', margin: 0 }}>
+          Use Fulfillment — Dispatch Order below (Auto Courier or Manual / India Post) to dispatch this order.
         </p>
       </div>
     );
