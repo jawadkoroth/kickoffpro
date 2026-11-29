@@ -94,9 +94,14 @@ const handlers: Record<string, JobHandler> = {
   'email.broadcast_chunk': async (payload, supabase) => {
     const campaignId = (payload as { campaignId?: string }).campaignId;
     const rawEmails = (payload as { emails?: string[] }).emails;
+    const recipientNames = ((payload as { recipientNames?: Record<string, string | null> }).recipientNames) || {};
     const subject = (payload as { subject?: string }).subject || '';
     const previewText = (payload as { previewText?: string | null }).previewText || null;
     const bodyHtml = (payload as { bodyHtml?: string }).bodyHtml || '';
+    const renderMode = ((payload as { renderMode?: 'simple' | 'body_html' | 'full_html' }).renderMode) || 'body_html';
+    const heroImageUrl = (payload as { heroImageUrl?: string | null }).heroImageUrl || null;
+    const couponCode = (payload as { couponCode?: string | null }).couponCode || null;
+    const couponSummary = (payload as { couponSummary?: string | null }).couponSummary || null;
     const ctaLabel = (payload as { ctaLabel?: string | null }).ctaLabel || null;
     const ctaUrl = (payload as { ctaUrl?: string | null }).ctaUrl || null;
     const isLastChunk = Boolean((payload as { isLastChunk?: boolean }).isLastChunk);
@@ -116,12 +121,12 @@ const handlers: Record<string, JobHandler> = {
       return;
     }
 
-    // 2. Transition campaign status to 'sending' if still 'queued'
+    // 2. Transition campaign status to 'sending' if currently 'scheduled' or 'queued'
     await supabase
       .from('email_campaigns')
       .update({ status: 'sending' })
       .eq('id', campaignId)
-      .eq('status', 'queued');
+      .in('status', ['scheduled', 'queued']);
 
     const normalizedEmails = Array.from(
       new Set(
@@ -198,8 +203,13 @@ const handlers: Record<string, JobHandler> = {
           subject,
           previewText,
           bodyHtml,
+          renderMode,
+          heroImageUrl,
+          couponCode,
+          couponSummary,
           ctaLabel,
           ctaUrl,
+          recipientFirstName: recipientNames[email] ?? null,
           isTest: false,
         });
         await supabase.from('email_campaign_sends').upsert(

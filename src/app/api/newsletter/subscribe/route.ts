@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
   }
 
   const email =
-    typeof payload.email === 'string' ? payload.email.trim() : '';
+    typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
   if (!email || email.length > 320 || !EMAIL_RE.test(email)) {
     return NextResponse.json(
       { success: false, error: 'Please provide a valid email.' },
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     const supabase = createAdminClient();
     const { error } = await supabase
       .from('newsletter_subscribers')
-      .insert({ email, source, user_agent: userAgent });
+      .insert({ email, source, user_agent: userAgent, unsubscribed_at: null });
 
     if (error) {
       // Unique-violation = already subscribed. Treat as success.
