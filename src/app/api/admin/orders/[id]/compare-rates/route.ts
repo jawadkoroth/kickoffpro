@@ -82,10 +82,13 @@ async function fetchShiprocketRates(opts: {
       const total = Number(c.rate ?? freight + codCharge);
       if (!Number.isFinite(total) || total <= 0) return null;
 
-      const isSurface =
-        c.is_surface === true ||
-        String(c.mode ?? '') === '1' ||
-        /surface/i.test(courierName);
+      const isExplicitAir =
+        /\bair\b|\bexpress\b/i.test(courierName) && !/\bsurface\b/i.test(courierName);
+      const isSurface = isExplicitAir
+        ? false
+        : c.is_surface === true ||
+          String(c.mode ?? '') === '1' ||
+          /\bsurface\b/i.test(courierName);
       const days = Number(c.estimated_delivery_days);
       const rating = Number(c.rating);
 
