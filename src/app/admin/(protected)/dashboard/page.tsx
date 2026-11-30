@@ -4,18 +4,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
+  AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Banknote,
+  CheckCircle2,
   ChevronRight,
+  Clock,
   Image as ImageIcon,
   Layers,
   Megaphone,
   Package,
+  PackageX,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShoppingBag,
   ShoppingCart,
   TrendingUp,
+  Truck,
 } from 'lucide-react';
 import { ADMIN_ORDER_CREATED_EVENT } from '@/components/admin/AdminRealtimeProvider';
 import DashboardDrilldownModal, {
@@ -29,6 +36,7 @@ import styles from './dashboard.module.css';
 type TimeframeKey = 'today' | '7d' | '30d' | 'all';
 
 interface DashboardSummaryPayload {
+  adminName?: string;
   range: TimeframeKey;
   kpis: {
     totalSalesPaise: number;
@@ -90,6 +98,27 @@ const TIMEFRAME_OPTIONS: Array<{ id: TimeframeKey; label: string; hint: string }
   { id: 'all', label: 'All Time', hint: 'Cumulative store performance' },
 ];
 
+function getIstGreetingAndDate(now = new Date()): { greeting: string; dateStr: string } {
+  const hourStr = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hour12: false,
+  }).format(now);
+  const hour = parseInt(hourStr, 10) || 0;
+  const greeting =
+    hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
+  const dateStr = now.toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  return { greeting, dateStr };
+}
+
 function formatRs(paise: number): string {
   return `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
 }
@@ -123,6 +152,10 @@ function SalesTrendChart({
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
+  const totalRevenue = useMemo(
+    () => data.reduce((sum, d) => sum + d.revenuePaise, 0),
+    [data],
+  );
   const maxRev = useMemo(
     () => Math.max(1, ...data.map((d) => d.revenuePaise)),
     [data],
@@ -136,8 +169,8 @@ function SalesTrendChart({
     return <div className={styles.emptyState}>No sales trend data in this period.</div>;
   }
 
-  const width = 560;
-  const height = 200;
+  const width = 580;
+  const height = 205;
   const padLeft = 10;
   const padRight = 10;
   const padTop = 14;
@@ -145,23 +178,27 @@ function SalesTrendChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
   const slotW = plotW / Math.max(1, data.length);
-  const barW = Math.max(4, Math.min(28, slotW * 0.56));
-
-  // Keep X labels sparse enough so 24/30 points never collide
+  const barW = Math.max(5, Math.min(28, slotW * 0.56));
   const labelStride = Math.max(1, Math.ceil(data.length / 7));
 
   return (
     <div>
-      {activePoint && (
-        <div className={styles.chartTooltip}>
-          <span>
-            Bucket: <strong>{activePoint.label}</strong>
-          </span>
-          <span>
-            Revenue: <strong>{formatRs(activePoint.revenuePaise)}</strong> · Orders:{' '}
-            <strong>{activePoint.orders}</strong>
-          </span>
-        </div>
+      {totalRevenue === 0 ? (
+        <p className={styles.chartEmptyNote}>
+          No completed sales in this window yet — bars update live as orders arrive.
+        </p>
+      ) : (
+        activePoint && (
+          <div className={styles.chartTooltip}>
+            <span>
+              Window: <strong>{activePoint.label}</strong>
+            </span>
+            <span>
+              Revenue: <strong>{formatRs(activePoint.revenuePaise)}</strong> · Orders:{' '}
+              <strong>{activePoint.orders}</strong>
+            </span>
+          </div>
+        )
       )}
 
       <svg
@@ -170,7 +207,6 @@ function SalesTrendChart({
         onMouseLeave={() => setHoverIdx(null)}
         aria-label="Sales trend chart"
       >
-        {/* Subtle horizontal baseline gridlines */}
         {[0, 0.5, 1].map((frac) => {
           const y = padTop + plotH * (1 - frac);
           return (
@@ -191,8 +227,8 @@ function SalesTrendChart({
           const cx = padLeft + idx * slotW + slotW / 2;
           const barH =
             point.revenuePaise > 0
-              ? Math.max(4, (point.revenuePaise / maxRev) * plotH)
-              : 2;
+              ? Math.max(5, (point.revenuePaise / maxRev) * plotH)
+              : 3;
           const x = cx - barW / 2;
           const y = padTop + plotH - barH;
           const isHighlighted = idx === hoverIdx;
@@ -205,7 +241,6 @@ function SalesTrendChart({
               onMouseEnter={() => setHoverIdx(idx)}
               style={{ cursor: 'pointer' }}
             >
-              {/* Invisible full-height hover hit zone */}
               <rect
                 x={padLeft + idx * slotW}
                 y={padTop}
@@ -221,10 +256,10 @@ function SalesTrendChart({
                 rx={3}
                 fill={
                   point.revenuePaise === 0
-                    ? '#e2e8f0'
+                    ? '#dbeafe'
                     : isHighlighted
-                      ? '#0f172a'
-                      : '#334155'
+                      ? '#1d4ed8'
+                      : '#2563eb'
                 }
               />
               {showLabel && (
@@ -253,7 +288,15 @@ export default function AdminDashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeQueue, setActiveQueue] = useState<QueueKey | null>(null);
+  const [istClock, setIstClock] = useState(() => getIstGreetingAndDate());
   const realtimeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setIstClock(getIstGreetingAndDate());
+    }, 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   const fetchSummary = useCallback(
     async (isManual = false) => {
@@ -283,7 +326,6 @@ export default function AdminDashboardPage() {
     fetchSummary();
   }, [fetchSummary]);
 
-  // Realtime auto-refresh on new orders
   useEffect(() => {
     const onNewOrder = () => {
       if (realtimeTimer.current) clearTimeout(realtimeTimer.current);
@@ -300,12 +342,13 @@ export default function AdminDashboardPage() {
 
   if (loading && !data) {
     return (
-      <div className={styles.page}>
+      <div className={styles.page} data-dashboard-page="true">
         <div className={styles.loadingBox}>Loading Store Command Center...</div>
       </div>
     );
   }
 
+  const adminName = data?.adminName || 'Admin';
   const kpis = data?.kpis || {
     totalSalesPaise: 0,
     ordersCount: 0,
@@ -349,49 +392,63 @@ export default function AdminDashboardPage() {
     title: string;
     count: number;
     caption: string;
-    tone: 'neutral' | 'warn' | 'alert' | 'info';
+    activeCardCls: string;
+    activeBadgeCls: string;
+    Icon: typeof Clock;
   }> = [
     {
       key: 'pendingToShip',
       title: 'Pending to Ship',
       count: queues.pendingToShip.length,
       caption: 'Awaiting dispatch',
-      tone: queues.pendingToShip.length > 0 ? 'warn' : 'neutral',
+      activeCardCls: styles.queueAmber,
+      activeBadgeCls: styles.badgeAmber,
+      Icon: Clock,
     },
     {
       key: 'returnRequests',
-      title: 'Return / Exchange Requests',
+      title: 'Return / Exchange',
       count: queues.returnRequests.length,
       caption: 'Open customer cases',
-      tone: queues.returnRequests.length > 0 ? 'warn' : 'neutral',
+      activeCardCls: styles.queueOrange,
+      activeBadgeCls: styles.badgeOrange,
+      Icon: RotateCcw,
     },
     {
       key: 'rtoOrders',
       title: 'RTO & Delivery Issues',
       count: queues.rtoOrders.length,
       caption: 'Exceptions & returns',
-      tone: queues.rtoOrders.length > 0 ? 'alert' : 'neutral',
+      activeCardCls: styles.queueRose,
+      activeBadgeCls: styles.badgeRose,
+      Icon: AlertTriangle,
     },
     {
       key: 'outOfStock',
       title: 'Out of Stock',
       count: queues.outOfStock.length,
       caption: 'Zero-unit SKUs or sizes',
-      tone: queues.outOfStock.length > 0 ? 'alert' : 'neutral',
+      activeCardCls: styles.queueRose,
+      activeBadgeCls: styles.badgeRose,
+      Icon: PackageX,
     },
     {
       key: 'lowStock',
       title: 'Low Stock',
       count: queues.lowStock.length,
       caption: 'Sizes with 1–3 units',
-      tone: queues.lowStock.length > 0 ? 'warn' : 'neutral',
+      activeCardCls: styles.queueAmber,
+      activeBadgeCls: styles.badgeAmber,
+      Icon: AlertCircle,
     },
     {
       key: 'inTransit',
       title: 'In Transit',
       count: queues.inTransit.length,
       caption: 'Active courier parcels',
-      tone: queues.inTransit.length > 0 ? 'info' : 'neutral',
+      activeCardCls: styles.queueSky,
+      activeBadgeCls: styles.badgeSky,
+      Icon: Truck,
     },
   ];
 
@@ -406,17 +463,21 @@ export default function AdminDashboardPage() {
     denom > 0 ? Math.round((n / denom) * 100) : 0;
 
   return (
-    <div className={styles.page}>
-      {/* Two-Tier Header */}
-      <header className={styles.headerWrap}>
-        <div className={styles.headerTop}>
-          <div>
-            <p className={styles.eyebrow}>KickoffPro · Operations</p>
-            <h1 className={styles.title}>Dashboard</h1>
-            <p className={styles.subtitle}>Store Command Center · IST</p>
+    <div className={styles.page} data-dashboard-page="true">
+      {/* Signature Navy & Gold Personalized Hero Banner + Timeframe Toolbar */}
+      <header className={styles.heroWrap}>
+        <div className={styles.heroBanner}>
+          <div className={styles.heroLeft}>
+            <p className={styles.heroEyebrow}>KickoffPro · Store Command Center</p>
+            <h1 className={styles.heroTitle}>
+              {istClock.greeting}, {adminName}
+            </h1>
+            <p className={styles.heroSubtitle}>
+              {istClock.dateStr} · Here&apos;s what&apos;s happening on KickoffPro today
+            </p>
           </div>
 
-          <div className={styles.headerActions}>
+          <div className={styles.heroActions}>
             <Link href="/admin/analytics" className={styles.liveLinkPill}>
               <span className={styles.liveDot} />
               <span>{kpis.visitorsRightNow} live now</span>
@@ -426,23 +487,23 @@ export default function AdminDashboardPage() {
               type="button"
               disabled={refreshing}
               onClick={() => fetchSummary(true)}
-              className={styles.btnSecondary}
+              className={styles.btnHeroOutline}
             >
               <RefreshCw size={13} />
               {refreshing ? 'Refreshing' : 'Refresh'}
             </button>
 
-            <Link href="/admin/products/new" className={styles.btnPrimary}>
+            <Link href="/admin/products/new" className={styles.btnGoldPrimary}>
               <Plus size={14} />
               Add Product
             </Link>
 
-            <Link href="/admin/orders" className={styles.btnSecondary}>
+            <Link href="/admin/orders" className={styles.btnHeroOutline}>
               <ShoppingCart size={13} />
               Orders
             </Link>
 
-            <Link href="/admin/broadcasts" className={styles.btnSecondary}>
+            <Link href="/admin/broadcasts" className={styles.btnHeroOutline}>
               <Megaphone size={13} />
               Broadcast
             </Link>
@@ -481,24 +542,28 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* Top KPI Strip (5 Aligned Metric Cards) */}
+      {/* Top KPI Strip (5 Color-Coded Metric Cards) */}
       <section className={styles.kpiGrid}>
-        <div className={styles.kpiCard}>
+        <div className={`${styles.kpiCard} ${styles.kpiCardSales}`}>
           <div className={styles.kpiLabelRow}>
             <span className={styles.kpiLabel}>Total Sales</span>
-            <TrendingUp size={14} color="#64748b" />
+            <span className={`${styles.kpiIconChip} ${styles.chipEmerald}`}>
+              <TrendingUp size={15} />
+            </span>
           </div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiValue}>{formatRs(kpis.totalSalesPaise)}</span>
             <DeltaBadge delta={kpis.salesDeltaPct} />
           </div>
-          <div className={styles.kpiSub}>Non-cancelled realized revenue</div>
+          <div className={styles.kpiSub}>Realized revenue</div>
         </div>
 
-        <div className={styles.kpiCard}>
+        <div className={`${styles.kpiCard} ${styles.kpiCardOrders}`}>
           <div className={styles.kpiLabelRow}>
             <span className={styles.kpiLabel}>Orders</span>
-            <ShoppingBag size={14} color="#64748b" />
+            <span className={`${styles.kpiIconChip} ${styles.chipBlue}`}>
+              <ShoppingBag size={15} />
+            </span>
           </div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiValue}>{kpis.ordersCount}</span>
@@ -507,42 +572,48 @@ export default function AdminDashboardPage() {
           <div className={styles.kpiSub}>AOV {formatRs(kpis.aovPaise)}</div>
         </div>
 
-        <div className={styles.kpiCard}>
+        <div className={`${styles.kpiCard} ${styles.kpiCardSessions}`}>
           <div className={styles.kpiLabelRow}>
             <span className={styles.kpiLabel}>Human Sessions</span>
-            <Activity size={14} color="#64748b" />
+            <span className={`${styles.kpiIconChip} ${styles.chipViolet}`}>
+              <Activity size={15} />
+            </span>
           </div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiValue}>{kpis.humanSessions}</span>
             <DeltaBadge delta={kpis.sessionsDeltaPct} />
           </div>
-          <div className={styles.kpiSub}>Verified non-bot storefront visits</div>
+          <div className={styles.kpiSub}>Verified human visits</div>
         </div>
 
-        <div className={styles.kpiCard}>
+        <div className={`${styles.kpiCard} ${styles.kpiCardConversion}`}>
           <div className={styles.kpiLabelRow}>
             <span className={styles.kpiLabel}>Conversion Rate</span>
-            <Layers size={14} color="#64748b" />
+            <span className={`${styles.kpiIconChip} ${styles.chipAmber}`}>
+              <Layers size={15} />
+            </span>
           </div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiValue}>{kpis.conversionRate.toFixed(2)}%</span>
           </div>
-          <div className={styles.kpiSub}>Orders / human sessions</div>
+          <div className={styles.kpiSub}>Orders / sessions</div>
         </div>
 
-        <div className={styles.kpiCard}>
+        <div className={`${styles.kpiCard} ${styles.kpiCardPrepaid}`}>
           <div className={styles.kpiLabelRow}>
             <span className={styles.kpiLabel}>Prepaid vs COD</span>
-            <Banknote size={14} color="#64748b" />
+            <span className={`${styles.kpiIconChip} ${styles.chipTeal}`}>
+              <Banknote size={15} />
+            </span>
           </div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiValue}>{kpis.prepaidSharePct}% Prepaid</span>
           </div>
-          <div className={styles.kpiSub}>{formatRs(kpis.pendingCodPaise)} COD in transit</div>
+          <div className={styles.kpiSub}>{formatRs(kpis.pendingCodPaise)} COD unsettled</div>
         </div>
       </section>
 
-      {/* Needs Attention & Live Operations Grid (6 Clickable Action Cards) */}
+      {/* Needs Attention & Live Operations Grid (6 Interactive Cards) */}
       <section className={styles.sectionWrap}>
         <div className={styles.sectionTop}>
           <h2 className={styles.sectionTitle}>Needs Attention &amp; Live Operations</h2>
@@ -551,39 +622,39 @@ export default function AdminDashboardPage() {
 
         <div className={styles.queueGrid}>
           {queueCards.map((q) => {
-            const cardCls =
-              q.tone === 'alert'
-                ? styles.queueCardAlert
-                : q.tone === 'warn'
-                  ? styles.queueCardWarn
-                  : '';
-            const dotCls =
-              q.tone === 'alert'
-                ? styles.statusDotAlert
-                : q.tone === 'warn'
-                  ? styles.statusDotWarn
-                  : q.tone === 'info'
-                    ? styles.statusDotInfo
-                    : styles.statusDotNeutral;
+            const isClear = q.count === 0;
+            const CardIcon = isClear ? CheckCircle2 : q.Icon;
 
             return (
               <button
                 key={q.key}
                 type="button"
                 onClick={() => setActiveQueue(q.key)}
-                className={`${styles.queueCard} ${cardCls}`}
+                className={`${styles.queueCard} ${
+                  isClear ? styles.queueClear : q.activeCardCls
+                }`}
               >
-                <div className={styles.queueTop}>
-                  <span className={styles.queueTitleRow}>
-                    <span className={dotCls} />
-                    {q.title}
+                <div className={styles.queueMainRow}>
+                  <span
+                    className={`${styles.queueIconBadge} ${
+                      isClear ? styles.badgeClear : q.activeBadgeCls
+                    }`}
+                  >
+                    <CardIcon size={17} />
                   </span>
+
+                  <div className={styles.queueTitleBlock}>
+                    <div className={styles.queueTitle}>{q.title}</div>
+                    <div className={styles.queueCount}>{q.count}</div>
+                  </div>
                 </div>
 
-                <div className={styles.queueCount}>{q.count}</div>
-
                 <div className={styles.queueFoot}>
-                  <span>{q.caption}</span>
+                  {isClear ? (
+                    <span className={styles.clearStatusPill}>All clear</span>
+                  ) : (
+                    <span>{q.caption}</span>
+                  )}
                   <span className={styles.queueCta}>
                     View details
                     <ChevronRight size={13} />
@@ -629,7 +700,7 @@ export default function AdminDashboardPage() {
           <div className={styles.splitSummaryRow}>
             <div className={styles.splitStatBox}>
               <div className={styles.splitStatLabel}>
-                <span className={styles.splitDotDark} />
+                <span className={styles.splitDotEmerald} />
                 Prepaid
               </div>
               <div className={styles.splitStatVal}>{formatRs(kpis.prepaidSalesPaise)}</div>
@@ -638,7 +709,7 @@ export default function AdminDashboardPage() {
 
             <div className={styles.splitStatBox}>
               <div className={styles.splitStatLabel}>
-                <span className={styles.splitDotMuted} />
+                <span className={styles.splitDotAmber} />
                 COD
               </div>
               <div className={styles.splitStatVal}>{formatRs(kpis.codSalesPaise)}</div>
@@ -652,12 +723,12 @@ export default function AdminDashboardPage() {
           <div className={styles.funnelList}>
             {(
               [
-                ['Pending Dispatch', mix.pendingDispatch],
-                ['In Transit', mix.inTransit],
-                ['Delivered', mix.delivered],
-                ['RTO / Cancelled', mix.rtoOrCancelled],
-              ] as Array<[string, number]>
-            ).map(([label, count]) => {
+                ['Pending Dispatch', mix.pendingDispatch, styles.barAmber],
+                ['In Transit', mix.inTransit, styles.barBlue],
+                ['Delivered', mix.delivered, styles.barEmerald],
+                ['RTO / Cancelled', mix.rtoOrCancelled, styles.barRose],
+              ] as Array<[string, number, string]>
+            ).map(([label, count, barCls]) => {
               const pct = pctShare(count, mix.total);
               return (
                 <div key={label}>
@@ -668,7 +739,7 @@ export default function AdminDashboardPage() {
                     </span>
                   </div>
                   <div className={styles.barTrack}>
-                    <div className={styles.barFill} style={{ width: `${pct}%` }} />
+                    <div className={barCls} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               );

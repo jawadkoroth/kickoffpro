@@ -89,6 +89,26 @@ interface ReturnRequestDbRow {
   created_at: string;
 }
 
+function extractAdminFirstName(
+  fullName: unknown,
+  email: string | undefined,
+): string {
+  if (typeof fullName === 'string' && fullName.trim()) {
+    const firstWord = fullName.trim().split(/\s+/)[0];
+    if (firstWord) {
+      return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
+    }
+  }
+  if (email && email.includes('@')) {
+    const localPart = email.split('@')[0] || '';
+    const firstToken = localPart.split(/[._-]/)[0];
+    if (firstToken) {
+      return firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase();
+    }
+  }
+  return 'Admin';
+}
+
 async function gateAdmin(req: NextRequest) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
     return {
@@ -106,23 +126,38 @@ async function gateAdmin(req: NextRequest) {
     host === '127.0.0.1';
   const isLocalDevAdmin = process.env.LOCAL_DEV_ADMIN === 'true' && isLocalhost;
 
-  if (!isLocalDevAdmin) {
+  let adminName = 'Admin';
+  try {
     const serverSupabase = await createServerSupabaseClient();
     const {
       data: { user },
     } = await serverSupabase.auth.getUser();
-    if (!user) return { ok: false as const, status: 401, message: 'Unauthorized' };
 
-    const adminCheck = createAdminClient();
-    const { data: adminUser } = await adminCheck
-      .from('admin_users')
-      .select('id')
-      .eq('id', user.id)
-      .maybeSingle();
-    if (!adminUser) return { ok: false as const, status: 403, message: 'Forbidden' };
+    if (!isLocalDevAdmin) {
+      if (!user) return { ok: false as const, status: 401, message: 'Unauthorized' };
+
+      const adminCheck = createAdminClient();
+      const { data: adminUser } = await adminCheck
+        .from('admin_users')
+        .select('id')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (!adminUser) return { ok: false as const, status: 403, message: 'Forbidden' };
+    }
+
+    if (user) {
+      const metaName =
+        (user.user_metadata?.full_name as string | undefined) ||
+        (user.user_metadata?.name as string | undefined);
+      adminName = extractAdminFirstName(metaName, user.email);
+    }
+  } catch {
+    if (!isLocalDevAdmin) {
+      return { ok: false as const, status: 401, message: 'Unauthorized' };
+    }
   }
 
-  return { ok: true as const, supabase: createAdminClient() };
+  return { ok: true as const, supabase: createAdminClient(), adminName };
 }
 
 function getIstDateStr(d: Date): string {
@@ -802,6 +837,7 @@ export async function GET(req: NextRequest) {
       .map(hydrateOrder);
 
     return apiSuccess({
+      adminName: gate.adminName,
       range,
       kpis: {
         totalSalesPaise,

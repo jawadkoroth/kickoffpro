@@ -841,6 +841,10 @@ img {
     margin: 0 auto;
     padding: var(--space-8) var(--space-6);
   }
+
+  .admin-content:has([data-dashboard-page="true"]) {
+    max-width: 1360px;
+  }
 }
 
 .admin-content .card {
