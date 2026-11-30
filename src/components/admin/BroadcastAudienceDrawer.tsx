@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download, Plus, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { formatIstDateTime } from '@/lib/broadcast/templates';
+import styles from './BroadcastAudienceDrawer.module.css';
 
 type SegmentKey = 'all' | 'newsletter' | 'customers' | 'opted_in_buyers' | 'suppressed';
 
@@ -36,7 +37,7 @@ interface BroadcastAudienceDrawerProps {
 const SEGMENT_TABS: Array<{ id: SegmentKey; label: string }> = [
   { id: 'all', label: 'All Active' },
   { id: 'newsletter', label: 'Newsletter' },
-  { id: 'customers', label: 'All Customers' },
+  { id: 'customers', label: 'Past Customers' },
   { id: 'opted_in_buyers', label: 'Opted-In Buyers' },
   { id: 'suppressed', label: 'Suppressed' },
 ];
@@ -177,39 +178,35 @@ export default function BroadcastAudienceDrawer({
   if (debouncedQuery) csvParams.set('q', debouncedQuery);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+    <div className={styles.backdrop} onClick={onClose}>
+      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+        <div className={styles.header}>
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Audience Directory &amp; Suppressions
-            </h2>
-            <p className="text-xs text-slate-500">
-              Inspect verified subscribers, customers, opted-in buyers, and marketing opt-outs.
+            <h2 className={styles.headerTitle}>Audience Directory &amp; Suppressions</h2>
+            <p className={styles.headerSubtitle}>
+              Inspect verified subscribers, past customers, opted-in buyers, and opt-outs.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className={styles.headerActions}>
             <a
               href={`/api/admin/broadcast/audience?${csvParams.toString()}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className={styles.btnSecondary}
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download size={14} />
               Export CSV ({segment})
             </a>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              className={styles.closeButton}
               aria-label="Close audience directory"
             >
-              <X className="h-4 w-4" />
+              <X size={16} />
             </button>
           </div>
         </div>
 
-        {/* Segment Tabs */}
-        <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-5 py-2.5">
+        <div className={styles.tabsBar}>
           {SEGMENT_TABS.map((tab) => {
             const active = segment === tab.id;
             return (
@@ -220,18 +217,10 @@ export default function BroadcastAudienceDrawer({
                   setSegment(tab.id);
                   setPage(1);
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
+                className={`${styles.tabBtn} ${active ? styles.tabBtnActive : ''}`}
               >
                 <span>{tab.label}</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[11px] tabular-nums ${
-                    active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
+                <span className={`${styles.tabCount} ${active ? styles.tabCountActive : ''}`}>
                   {counts[tab.id]}
                 </span>
               </button>
@@ -239,105 +228,90 @@ export default function BroadcastAudienceDrawer({
           })}
         </div>
 
-        {/* Search + Manual Add Bar */}
-        <div className="grid grid-cols-1 gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-3 md:grid-cols-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        <div className={styles.toolbar}>
+          <div className={styles.searchWrap}>
+            <Search size={14} className={styles.searchIcon} />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by email, first name, or source..."
-              className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
+              placeholder="Search email, first name, or source..."
+              className={`${styles.input} ${styles.searchInput}`}
             />
           </div>
 
-          <form onSubmit={handleAddSubscriber} className="flex items-center gap-2">
+          <form onSubmit={handleAddSubscriber} className={styles.addForm}>
             <input
               type="email"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
               placeholder="Manually add subscriber email..."
-              className="flex-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
+              className={styles.input}
             />
             <button
               type="submit"
               disabled={addingSubscriber || !newEmail.trim()}
-              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              className={styles.btnPrimary}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus size={14} />
               {addingSubscriber ? 'Adding...' : 'Add Subscriber'}
             </button>
           </form>
         </div>
 
-        {/* Feedback / Errors */}
-        {(errorMsg || feedback) && (
-          <div className="border-b border-slate-200 px-5 py-2">
-            {errorMsg && <p className="text-xs font-medium text-red-700">{errorMsg}</p>}
-            {feedback && <p className="text-xs font-medium text-emerald-700">{feedback}</p>}
-          </div>
+        {errorMsg && (
+          <div className={`${styles.feedbackBar} ${styles.feedbackError}`}>{errorMsg}</div>
+        )}
+        {feedback && (
+          <div className={`${styles.feedbackBar} ${styles.feedbackSuccess}`}>{feedback}</div>
         )}
 
-        {/* Directory Table */}
-        <div className="flex-1 overflow-auto">
+        <div className={styles.tableScroll}>
           {loading ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Loading directory...
-            </div>
+            <div className={styles.emptyState}>Loading directory...</div>
           ) : items.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              No contacts found in this segment.
-            </div>
+            <div className={styles.emptyState}>No contacts found in this segment.</div>
           ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+            <table className={styles.table}>
+              <thead>
                 <tr>
-                  <th className="px-5 py-2.5">Email</th>
-                  <th className="px-4 py-2.5">First Name</th>
-                  <th className="px-4 py-2.5">Source</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Last Activity</th>
-                  <th className="px-5 py-2.5 text-right">Action</th>
+                  <th>Email</th>
+                  <th>First Name</th>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Last Activity</th>
+                  <th style={{ textAlign: 'right' }}>Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {items.map((item) => {
                   const isBusy = mutatingEmail === item.email;
                   return (
-                    <tr key={item.email} className="hover:bg-slate-50">
-                      <td className="px-5 py-2.5 font-mono text-[12px] text-slate-900">
-                        {item.email}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-600">
-                        {item.firstName || '—'}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-600">
-                        {item.sourceLabel}
-                      </td>
-                      <td className="px-4 py-2.5">
+                    <tr key={item.email}>
+                      <td className={styles.emailCell}>{item.email}</td>
+                      <td>{item.firstName || '—'}</td>
+                      <td>{item.sourceLabel}</td>
+                      <td>
                         {item.suppressed ? (
-                          <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700">
-                            <ShieldAlert className="h-3 w-3" />
+                          <span className={`${styles.statusBadge} ${styles.statusSuppressed}`}>
+                            <ShieldAlert size={12} />
                             {item.suppressionReason || 'suppressed'}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                            <ShieldCheck className="h-3 w-3" />
+                          <span className={`${styles.statusBadge} ${styles.statusActive}`}>
+                            <ShieldCheck size={12} />
                             Active
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-slate-500 tabular-nums">
-                        {formatIstDateTime(item.lastSeenAt)}
-                      </td>
-                      <td className="px-5 py-2.5 text-right">
+                      <td className={styles.dateCell}>{formatIstDateTime(item.lastSeenAt)}</td>
+                      <td className={styles.actionCell}>
                         {item.suppressed ? (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleToggleSuppression(item.email, false)}
-                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            className={styles.btnUnsuppress}
                           >
                             {isBusy ? 'Working...' : 'Unsuppress'}
                           </button>
@@ -346,7 +320,7 @@ export default function BroadcastAudienceDrawer({
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleToggleSuppression(item.email, true)}
-                            className="rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                            className={styles.btnSuppress}
                           >
                             {isBusy ? 'Working...' : 'Suppress'}
                           </button>
@@ -360,28 +334,27 @@ export default function BroadcastAudienceDrawer({
           )}
         </div>
 
-        {/* Footer Pagination */}
-        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-2.5 text-xs text-slate-600">
-          <span className="tabular-nums">
+        <div className={styles.footer}>
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
             Showing {items.length} of {total} contacts
           </span>
-          <div className="flex items-center gap-2">
+          <div className={styles.pagination}>
             <button
               type="button"
               disabled={page <= 1 || loading}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              className={styles.btnSecondary}
             >
               Prev
             </button>
-            <span className="tabular-nums text-slate-700">
+            <span>
               Page {page} of {totalPages}
             </span>
             <button
               type="button"
               disabled={page >= totalPages || loading}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              className={styles.btnSecondary}
             >
               Next
             </button>

@@ -5,17 +5,19 @@ import {
   Bold,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Copy,
   Download,
   Eye,
+  ImagePlus,
   Link2,
   Monitor,
   RefreshCw,
   Send,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Tag,
   Users,
   XCircle,
@@ -35,6 +37,7 @@ import {
 import MediaUploader from '@/components/admin/MediaUploader';
 import { getPublicUrl } from '@/lib/media';
 import BroadcastAudienceDrawer from '@/components/admin/BroadcastAudienceDrawer';
+import styles from './broadcasts.module.css';
 
 type AudienceMode = 'all' | 'newsletter' | 'customers' | 'opted_in_buyers';
 
@@ -82,34 +85,44 @@ const AUDIENCE_SEGMENTS: Array<{
 }> = [
   {
     id: 'all',
-    title: 'All Active Audience',
-    subtitle: 'Newsletter subscribers + all customer emails',
+    title: 'All Active',
+    subtitle: 'Newsletter subscribers + past customers',
   },
   {
     id: 'newsletter',
-    title: 'Newsletter Subscribers',
+    title: 'Newsletter',
     subtitle: 'Footer & modal email signups only',
   },
   {
     id: 'customers',
-    title: 'All Customers',
+    title: 'Past Customers',
     subtitle: 'Every customer who placed an order',
   },
   {
     id: 'opted_in_buyers',
     title: 'Opted-In Buyers',
-    subtitle: 'Customers who checked offers opt-in at checkout',
+    subtitle: 'Checked marketing consent at checkout',
   },
 ];
 
-const STATUS_BADGE: Record<CampaignRecord['status'], string> = {
-  draft: 'border-slate-200 bg-slate-100 text-slate-700',
-  scheduled: 'border-indigo-200 bg-indigo-50 text-indigo-700',
-  queued: 'border-amber-200 bg-amber-50 text-amber-700',
-  sending: 'border-sky-200 bg-sky-50 text-sky-700',
-  sent: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  cancelled: 'border-slate-200 bg-slate-100 text-slate-500',
-  failed: 'border-red-200 bg-red-50 text-red-700',
+const SHORT_TEMPLATE_LABELS: Record<string, string> = {
+  new_drop_launch: 'New Drop',
+  flash_sale_coupon: 'Flash Sale',
+  back_in_stock: 'Restock',
+  founder_note: 'Brand Note',
+};
+
+const STATUS_META: Record<
+  CampaignRecord['status'],
+  { label: string; className: string }
+> = {
+  draft: { label: 'Draft', className: styles.statusDraft },
+  scheduled: { label: 'Scheduled', className: styles.statusScheduled },
+  queued: { label: 'Queued', className: styles.statusQueued },
+  sending: { label: 'Sending', className: styles.statusSending },
+  sent: { label: 'Completed', className: styles.statusCompleted },
+  cancelled: { label: 'Cancelled', className: styles.statusCancelled },
+  failed: { label: 'Failed', className: styles.statusFailed },
 };
 
 const RENDER_MODE_LABEL: Record<BroadcastRenderMode, string> = {
@@ -138,6 +151,7 @@ export default function AdminBroadcastsPage() {
   const [audienceMode, setAudienceMode] = useState<AudienceMode>('all');
   const [renderMode, setRenderMode] = useState<BroadcastRenderMode>('simple');
   const [name, setName] = useState(BROADCAST_TEMPLATES[0].name);
+  const [customNameEdited, setCustomNameEdited] = useState(false);
   const [subject, setSubject] = useState(BROADCAST_TEMPLATES[0].subject);
   const [previewText, setPreviewText] = useState(BROADCAST_TEMPLATES[0].previewText);
   const [bodyHtml, setBodyHtml] = useState(BROADCAST_TEMPLATES[0].body);
@@ -146,6 +160,11 @@ export default function AdminBroadcastsPage() {
   const [couponSummary, setCouponSummary] = useState('');
   const [ctaLabel, setCtaLabel] = useState(BROADCAST_TEMPLATES[0].ctaLabel);
   const [ctaUrl, setCtaUrl] = useState(DEFAULT_CTA_URL);
+
+  // Progressive Disclosure Toggles (Collapsed by default)
+  const [showHeroSection, setShowHeroSection] = useState(false);
+  const [showCouponSection, setShowCouponSection] = useState(false);
+  const [showAdvancedSection, setShowAdvancedSection] = useState(false);
 
   // Scheduling & Test Send State
   const [sendMode, setSendMode] = useState<'now' | 'schedule'>('now');
@@ -157,7 +176,7 @@ export default function AdminBroadcastsPage() {
   const [queuingCampaign, setQueuingCampaign] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  // UI Chrome State
+  // Preview, Modal, Drawer State
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [audienceDrawerOpen, setAudienceDrawerOpen] = useState(false);
@@ -195,7 +214,7 @@ export default function AdminBroadcastsPage() {
     loadData();
   }, [loadData]);
 
-  // Auto-poll every 5s while campaigns are actively queued or sending
+  // Auto-poll every 5s while campaigns are queued or sending
   useEffect(() => {
     const hasActive = campaigns.some((c) => c.status === 'queued' || c.status === 'sending');
     if (!hasActive) return;
@@ -203,7 +222,6 @@ export default function AdminBroadcastsPage() {
     return () => clearInterval(timer);
   }, [campaigns, loadData]);
 
-  // Resolve active coupon summary when code changes
   const matchedCoupon = useMemo(
     () =>
       activeCoupons.find(
@@ -213,12 +231,13 @@ export default function AdminBroadcastsPage() {
   );
 
   const effectiveCouponSummary = couponSummary.trim() || matchedCoupon?.summary || '';
+  const effectiveCampaignName = (name.trim() || subject.trim().slice(0, 80) || 'Campaign').trim();
 
   const previewHtml = useMemo(() => {
     return renderBroadcastEmail({
       subject: subject || 'Your KickoffPro Update',
       previewText: previewText || null,
-      bodyHtml: bodyHtml || '<p>Start writing your broadcast message...</p>',
+      bodyHtml: bodyHtml || 'Write your broadcast message...',
       renderMode,
       heroImageUrl: heroImageUrl.trim() || null,
       couponCode: couponCode.trim().toUpperCase() || null,
@@ -253,11 +272,15 @@ export default function AdminBroadcastsPage() {
   function applyTemplate(preset: BroadcastTemplatePreset) {
     setRenderMode(preset.renderMode);
     setName(preset.name);
+    setCustomNameEdited(false);
     setSubject(preset.subject);
     setPreviewText(preset.previewText);
     setBodyHtml(preset.body);
     setCtaLabel(preset.ctaLabel);
     setCtaUrl(preset.ctaUrl || DEFAULT_CTA_URL);
+    if (preset.id === 'flash_sale_coupon') {
+      setShowCouponSection(true);
+    }
     setFeedback({ type: 'ok', text: `Loaded "${preset.label}" template.` });
   }
 
@@ -269,6 +292,7 @@ export default function AdminBroadcastsPage() {
     setRenderMode(mode);
     setAudienceMode(c.audience_mode || 'all');
     setName(`${c.name} (Copy)`);
+    setCustomNameEdited(true);
     setSubject(c.subject);
     setPreviewText(c.preview_text || '');
     setBodyHtml(c.body_html || '');
@@ -278,6 +302,11 @@ export default function AdminBroadcastsPage() {
     setCtaLabel(c.cta_label || '');
     setCtaUrl(c.cta_url || DEFAULT_CTA_URL);
     setSendMode('now');
+
+    setShowHeroSection(Boolean(c.hero_image_url));
+    setShowCouponSection(Boolean(c.coupon_code));
+    setShowAdvancedSection(mode !== 'simple' || Boolean(c.preview_text));
+
     setFeedback({ type: 'ok', text: `Cloned "${c.name}" into composer.` });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -285,7 +314,9 @@ export default function AdminBroadcastsPage() {
   function insertIntoBody(snippet: string, wrapTag?: { open: string; close: string }) {
     const el = bodyTextareaRef.current;
     if (!el) {
-      setBodyHtml((prev) => `${prev}${wrapTag ? `${wrapTag.open}${snippet}${wrapTag.close}` : snippet}`);
+      setBodyHtml((prev) =>
+        `${prev}${wrapTag ? `${wrapTag.open}${snippet}${wrapTag.close}` : snippet}`,
+      );
       return;
     }
 
@@ -312,7 +343,8 @@ export default function AdminBroadcastsPage() {
     const el = subjectInputRef.current;
     const token = '{{first_name}}';
     if (!el) {
-      setSubject((prev) => (prev ? `${prev} ${token}` : token));
+      const next = subject ? `${subject} ${token}` : token;
+      setSubject(next);
       return;
     }
     const start = el.selectionStart ?? subject.length;
@@ -378,10 +410,10 @@ export default function AdminBroadcastsPage() {
 
   function handleOpenConfirmModal() {
     setFeedback(null);
-    if (!name.trim() || !subject.trim() || !bodyHtml.trim()) {
+    if (!subject.trim() || !bodyHtml.trim()) {
       setFeedback({
         type: 'err',
-        text: 'Campaign Name, Email Subject, and Email Content are required.',
+        text: 'Subject Line and Message Body are required.',
       });
       return;
     }
@@ -419,7 +451,7 @@ export default function AdminBroadcastsPage() {
           action: 'send_campaign',
           audience_mode: audienceMode,
           render_mode: renderMode,
-          name,
+          name: effectiveCampaignName,
           subject,
           preview_text: previewText,
           body_html: bodyHtml,
@@ -476,9 +508,9 @@ export default function AdminBroadcastsPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-7xl px-4 py-8 md:px-8">
-        <div className="rounded-lg border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          Loading marketing studio &amp; verified audience counts...
+      <div className={styles.page}>
+        <div className={styles.loadingBox}>
+          Loading broadcast studio &amp; audience counts...
         </div>
       </div>
     );
@@ -488,106 +520,94 @@ export default function AdminBroadcastsPage() {
     AUDIENCE_SEGMENTS.find((s) => s.id === audienceMode)?.title || audienceMode;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 md:px-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+    <div className={styles.page}>
+      {/* Page Header */}
+      <header className={styles.header}>
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">
-            KickoffPro · Marketing Console
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-            Offers &amp; Broadcasts
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Compose quick D2C drops or standalone editorial HTML emails, schedule in IST, and audit deliverability.
+          <p className={styles.eyebrow}>KickoffPro · Marketing Console</p>
+          <h1 className={styles.title}>Offers &amp; Broadcasts</h1>
+          <p className={styles.subtitle}>
+            Pick an audience, write your update or custom HTML campaign, preview live, and send or schedule in IST.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {adminEmail && (
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
-              Sending as <span className="font-medium text-slate-900">{adminEmail}</span>
+        {adminEmail && (
+          <div className={styles.headerMeta}>
+            <div className={styles.senderPill}>
+              Sending as <strong>{adminEmail}</strong>
             </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setAudienceDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-          >
-            <Users className="h-3.5 w-3.5 text-slate-600" />
-            View Audience &amp; Suppressions
-          </button>
-          <a
-            href="/api/admin/broadcast/audience?segment=all&format=csv"
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5 text-slate-500" />
-            Download CSV
-          </a>
-        </div>
-      </div>
-
-      {/* Inline Load Error Banner */}
-      {loadError && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
-          <div>
-            <span className="font-semibold">Unable to fetch audience counts:</span> {loadError}
           </div>
-          <button
-            type="button"
-            onClick={() => loadData()}
-            className="inline-flex items-center gap-1 rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-          >
-            <RefreshCw className="h-3 w-3" />
+        )}
+      </header>
+
+      {/* Error & Feedback Banners */}
+      {loadError && (
+        <div className={`${styles.banner} ${styles.bannerError}`}>
+          <span>
+            <strong>Unable to load audience counts:</strong> {loadError}
+          </span>
+          <button type="button" onClick={() => loadData()} className={styles.btnSecondary}>
+            <RefreshCw size={13} />
             Retry
           </button>
         </div>
       )}
 
-      {/* Action Feedback Banner */}
       {feedback && (
         <div
-          className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs font-medium ${
-            feedback.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-800'
+          className={`${styles.banner} ${
+            feedback.type === 'ok' ? styles.bannerSuccess : styles.bannerError
           }`}
         >
-          <div className="flex items-center gap-2">
-            {feedback.type === 'ok' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <XCircle className="h-4 w-4 shrink-0" />
-            )}
+          <div className={styles.bannerLeft}>
+            {feedback.type === 'ok' ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
             <span>{feedback.text}</span>
           </div>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-slate-500 hover:text-slate-800"
+            className={styles.bannerDismiss}
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Main Split Grid: Composer + Live Preview */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* LEFT COLUMN: COMPOSER */}
-        <div className="space-y-5 lg:col-span-7">
-          {/* 1. Target Audience */}
-          <section className="rounded-lg border border-slate-200 bg-white p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-slate-600" />
-                <h2 className="text-sm font-semibold text-slate-900">1. Target Audience</h2>
+      {/* Main 2-Column Workspace */}
+      <div className={styles.mainGrid}>
+        {/* LEFT COLUMN (~60%): Calm 3-Step Card Stack */}
+        <div className={styles.leftStack}>
+          {/* STEP 1: Audience */}
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.stepHeading}>
+                <span className={styles.stepBadge}>1</span>
+                Audience
+              </h2>
+              <div className={styles.cardActions}>
+                <button
+                  type="button"
+                  onClick={() => setAudienceDrawerOpen(true)}
+                  className={styles.btnSecondary}
+                >
+                  <Users size={14} />
+                  Manage Audience
+                </button>
+                <a
+                  href="/api/admin/broadcast/audience?segment=all&format=csv"
+                  className={styles.btnSecondary}
+                >
+                  <Download size={14} />
+                  Export CSV
+                </a>
               </div>
-              <span className="text-xs text-slate-500 tabular-nums">
-                {counts.suppressed} unsubscribed / suppressed excluded
-              </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <p className={styles.mutedNote}>
+              {counts.suppressed} unsubscribed / suppressed contacts excluded automatically.
+            </p>
+
+            <div className={styles.audienceGrid}>
               {AUDIENCE_SEGMENTS.map((seg) => {
                 const active = audienceMode === seg.id;
                 const count = counts[seg.id] ?? 0;
@@ -596,571 +616,613 @@ export default function AdminBroadcastsPage() {
                     key={seg.id}
                     type="button"
                     onClick={() => setAudienceMode(seg.id)}
-                    className={`rounded-md border p-3 text-left transition ${
-                      active
-                        ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    className={`${styles.audienceCard} ${
+                      active ? styles.audienceCardActive : ''
                     }`}
                   >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-900">{seg.title}</span>
-                      <span className="text-xs font-semibold text-slate-900 tabular-nums">
-                        {count} recipients
-                      </span>
+                    <div className={styles.audienceTop}>
+                      <span className={styles.audienceTitle}>{seg.title}</span>
+                      <span className={styles.audienceCount}>{count}</span>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-500">{seg.subtitle}</p>
+                    <span className={styles.audienceSub}>{seg.subtitle}</span>
                   </button>
                 );
               })}
             </div>
           </section>
 
-          {/* 2. Quick Templates + 3-Mode Composer */}
-          <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-slate-600" />
-                <h2 className="text-sm font-semibold text-slate-900">2. Compose Broadcast</h2>
-              </div>
-
-              {/* 1-click D2C Templates */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {BROADCAST_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => applyTemplate(tpl)}
-                    className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-100"
-                  >
-                    {tpl.label}
-                  </button>
-                ))}
-              </div>
+          {/* STEP 2: Message */}
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.stepHeading}>
+                <span className={styles.stepBadge}>2</span>
+                Message
+              </h2>
             </div>
 
-            {/* 3-Mode Selector */}
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+            {/* 4 One-Click Template Pills */}
+            <div className={styles.templateRow}>
+              {BROADCAST_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => applyTemplate(tpl)}
+                  className={styles.templatePill}
+                >
+                  {SHORT_TEMPLATE_LABELS[tpl.id] || tpl.label}
+                </button>
+              ))}
+            </div>
+
+            <div className={styles.fieldStack}>
+              {/* Subject Line */}
+              <div>
+                <div className={styles.fieldHeader}>
+                  <label htmlFor="broadcast-subject" className={styles.label}>
+                    Subject Line
+                  </label>
                   <button
                     type="button"
-                    onClick={() => setRenderMode('simple')}
-                    className={`rounded px-3 py-1.5 text-xs font-medium transition ${
-                      renderMode === 'simple'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
+                    onClick={insertFirstNameInSubject}
+                    className={styles.inlineChip}
                   >
-                    Simple Mode
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRenderMode('body_html')}
-                    className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-xs font-medium transition ${
-                      renderMode === 'body_html'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Code2 className="h-3.5 w-3.5" />
-                    Body HTML
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRenderMode('full_html')}
-                    className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-xs font-medium transition ${
-                      renderMode === 'full_html'
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Code2 className="h-3.5 w-3.5" />
-                    Full Custom HTML
+                    + First Name
                   </button>
                 </div>
+                <input
+                  id="broadcast-subject"
+                  ref={subjectInputRef}
+                  type="text"
+                  value={subject}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSubject(val);
+                    if (!customNameEdited) {
+                      setName(val.trim().slice(0, 60));
+                    }
+                  }}
+                  placeholder="Write a clear email subject..."
+                  className={styles.input}
+                />
+              </div>
+
+              {/* Message Body */}
+              <div>
+                <div className={styles.fieldHeader}>
+                  <label htmlFor="broadcast-body" className={styles.label}>
+                    {renderMode === 'simple'
+                      ? 'Message Body (Simple Mode)'
+                      : renderMode === 'body_html'
+                        ? 'Message Body (Body HTML)'
+                        : 'Full Custom HTML Document'}
+                  </label>
+
+                  <div className={styles.toolbarGroup}>
+                    {renderMode === 'simple' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            insertIntoBody('important text', { open: '<strong>', close: '</strong>' })
+                          }
+                          className={styles.inlineChip}
+                          title="Wrap selected text in bold tags"
+                        >
+                          <Bold size={12} />
+                          Bold
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToolbarLink}
+                          className={styles.inlineChip}
+                          title="Insert clickable link"
+                        >
+                          <Link2 size={12} />
+                          Link
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => insertIntoBody('{{first_name}}')}
+                      className={styles.inlineChip}
+                    >
+                      + First Name
+                    </button>
+                    {renderMode === 'full_html' && (
+                      <button
+                        type="button"
+                        onClick={() => insertIntoBody('{{unsubscribe_url}}')}
+                        className={styles.inlineChip}
+                      >
+                        + Unsubscribe URL
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <textarea
+                  id="broadcast-body"
+                  ref={bodyTextareaRef}
+                  rows={renderMode === 'full_html' ? 13 : 8}
+                  value={bodyHtml}
+                  onChange={(e) => setBodyHtml(e.target.value)}
+                  placeholder={
+                    renderMode === 'simple'
+                      ? 'Write your announcement in plain paragraphs...'
+                      : renderMode === 'body_html'
+                        ? '<p>Hey {{first_name}}, our capsule is live...</p>'
+                        : '<!DOCTYPE html><html>...</html>'
+                  }
+                  className={`${styles.textarea} ${
+                    renderMode !== 'simple' ? styles.textareaCode : ''
+                  }`}
+                />
 
                 {renderMode === 'full_html' && (
-                  <button
-                    type="button"
-                    onClick={() => setBodyHtml(FULL_HTML_STARTER_EXAMPLE)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    Load Starter HTML
-                  </button>
+                  <div className={styles.complianceBox} style={{ marginTop: 8 }}>
+                    <ShieldCheck size={15} style={{ flexShrink: 0, color: '#047857', marginTop: 1 }} />
+                    <span>
+                      {fullHtmlHasUnsubToken
+                        ? 'Compliance token {{unsubscribe_url}} detected — replaced cleanly per recipient alongside RFC 8058 headers.'
+                        : 'Compliance guard active: RFC 8058 headers are always sent and a minimal unsubscribe footer is appended automatically.'}
+                    </span>
+                  </div>
                 )}
               </div>
 
-              <p className="mt-2 px-1 text-[11px] text-slate-600">
-                {renderMode === 'simple' &&
-                  'Plain paragraphs with KickoffPro header, hero banner, coupon card, CTA button, and unsubscribe footer.'}
-                {renderMode === 'body_html' &&
-                  'Custom HTML snippet rendered inside KickoffPro’s branded email header, coupon block, and footer.'}
-                {renderMode === 'full_html' &&
-                  'Standalone full HTML document (bypasses KickoffPro header/footer wrapper). Supports {{first_name}} and {{unsubscribe_url}}.'}
-              </p>
-            </div>
-
-            {/* Metadata Fields */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Campaign Name (Internal)
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Heavyweight Capsule Drop"
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Preview Text (Inbox Snippet)
-                </label>
-                <input
-                  type="text"
-                  value={previewText}
-                  onChange={(e) => setPreviewText(e.target.value)}
-                  placeholder="Short teaser shown in inbox list..."
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  Email Subject Line
-                </label>
-                <button
-                  type="button"
-                  onClick={insertFirstNameInSubject}
-                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
-                >
-                  + Insert {'{{first_name}}'}
-                </button>
-              </div>
-              <input
-                ref={subjectInputRef}
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="Write a clear, high-open subject line..."
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-              />
-            </div>
-
-            {/* Message Editor + Toolbar */}
-            <div>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  {renderMode === 'simple'
-                    ? 'Email Message (Simple Mode)'
-                    : renderMode === 'body_html'
-                      ? 'Body HTML Content'
-                      : 'Standalone Full Custom HTML Document'}
-                </label>
-
-                <div className="flex flex-wrap items-center gap-1">
-                  {renderMode === 'simple' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          insertIntoBody('important text', { open: '<strong>', close: '</strong>' })
-                        }
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                        title="Wrap selected text in bold tags"
-                      >
-                        <Bold className="h-3 w-3" />
-                        Bold
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleToolbarLink}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                        title="Insert clickable link"
-                      >
-                        <Link2 className="h-3 w-3" />
-                        Link
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => insertIntoBody('{{first_name}}')}
-                    className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    + {'{{first_name}}'}
-                  </button>
-                  {renderMode === 'full_html' && (
-                    <button
-                      type="button"
-                      onClick={() => insertIntoBody('{{unsubscribe_url}}')}
-                      className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      + {'{{unsubscribe_url}}'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <textarea
-                ref={bodyTextareaRef}
-                rows={renderMode === 'full_html' ? 14 : 9}
-                value={bodyHtml}
-                onChange={(e) => setBodyHtml(e.target.value)}
-                placeholder={
-                  renderMode === 'simple'
-                    ? 'Write your announcement in plain paragraphs...'
-                    : renderMode === 'body_html'
-                      ? '<p>Hey {{first_name}}, check out our new capsule...</p>'
-                      : '<!DOCTYPE html><html>...</html>'
-                }
-                className={`w-full rounded-md border border-slate-300 bg-white p-3 text-xs text-slate-900 focus:border-slate-500 focus:outline-none ${
-                  renderMode === 'simple' ? 'leading-relaxed' : 'font-mono text-[11.5px] leading-relaxed'
-                }`}
-              />
-
-              {renderMode === 'full_html' && (
-                <div className="mt-2 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                  <span>
-                    {fullHtmlHasUnsubToken
-                      ? 'Compliance token {{unsubscribe_url}} detected — replaced cleanly per recipient alongside RFC 8058 headers.'
-                      : 'Compliance guard active: RFC 8058 headers are always sent and a minimal unsubscribe link footer will be auto-appended.'}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Optional Wrapper Blocks (Simple & Body HTML Modes) */}
-            {renderMode !== 'full_html' && (
-              <div className="space-y-4 border-t border-slate-100 pt-4">
-                {/* Optional Hero Banner */}
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-700">
-                      Hero Banner Image (Optional)
-                    </label>
-                    {heroImageUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setHeroImageUrl('')}
-                        className="text-[11px] font-medium text-red-600 hover:underline"
-                      >
-                        Clear Image
-                      </button>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <input
-                      type="url"
-                      value={heroImageUrl}
-                      onChange={(e) => setHeroImageUrl(e.target.value)}
-                      placeholder="Paste HTTPS banner image URL or upload below..."
-                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-                    />
-                    <MediaUploader
-                      value={heroImageUrl ? [heroImageUrl] : []}
-                      onChange={(urls) =>
-                        setHeroImageUrl(urls[0] ? getPublicUrl(urls[0]) : '')
-                      }
-                      folder="broadcasts"
-                      maxFiles={1}
-                    />
-                  </div>
-                </div>
-
-                {/* Highlight Active Coupon */}
-                <div className="rounded-md border border-slate-200 bg-slate-50 p-3.5">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Tag className="h-3.5 w-3.5 text-slate-700" />
-                      <span className="text-xs font-semibold text-slate-900">
-                        Highlight Coupon Block (Optional)
-                      </span>
-                    </div>
-                    {couponCode && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCouponCode('');
-                          setCouponSummary('');
-                        }}
-                        className="text-[11px] font-medium text-red-600 hover:underline"
-                      >
-                        Remove Coupon
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                        Pick Active Coupon
-                      </label>
-                      <select
-                        value={
-                          activeCoupons.some((c) => c.code === couponCode) ? couponCode : ''
-                        }
-                        onChange={(e) => {
-                          const code = e.target.value;
-                          setCouponCode(code);
-                          const found = activeCoupons.find((c) => c.code === code);
-                          setCouponSummary(found ? found.summary : '');
-                        }}
-                        className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-                      >
-                        <option value="">None / Choose active coupon...</option>
-                        {activeCoupons.map((c) => (
-                          <option key={c.id} value={c.code}>
-                            {c.code} — {c.summary}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                        Code Text (editable)
-                      </label>
-                      <input
-                        type="text"
-                        value={couponCode}
-                        onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                        placeholder="e.g. DROP20"
-                        className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs uppercase text-slate-900 focus:border-slate-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {couponCode.trim() && (
-                    <div className="mt-2.5">
-                      <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                        Offer Subtitle Shown Under Code
-                      </label>
-                      <input
-                        type="text"
-                        value={couponSummary}
-                        onChange={(e) => setCouponSummary(e.target.value)}
-                        placeholder={effectiveCouponSummary || 'e.g. Flat 15% OFF on orders above ₹1499'}
-                        className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* CTA Button */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {/* CTA Button Text + URL (shown cleanly in Simple & Body HTML modes) */}
+              {renderMode !== 'full_html' && (
+                <div className={styles.fieldRow2}>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      CTA Button Label (Optional)
+                    <label htmlFor="broadcast-cta-label" className={styles.label}>
+                      CTA Button Text
                     </label>
                     <input
+                      id="broadcast-cta-label"
                       type="text"
                       value={ctaLabel}
                       onChange={(e) => setCtaLabel(e.target.value)}
                       placeholder="e.g. Shop Collection"
-                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+                      className={styles.input}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label htmlFor="broadcast-cta-url" className={styles.label}>
                       CTA Destination URL
                     </label>
                     <input
+                      id="broadcast-cta-url"
                       type="url"
                       value={ctaUrl}
                       onChange={(e) => setCtaUrl(e.target.value)}
                       placeholder={DEFAULT_CTA_URL}
-                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+                      className={styles.input}
                     />
                   </div>
                 </div>
+              )}
+            </div>
+
+            {/* Progressive Disclosure Optional & Advanced Toggles */}
+            <div className={styles.disclosureList}>
+              {/* Hero Banner Optional Drawer */}
+              {renderMode !== 'full_html' && (
+                <div className={styles.disclosureBox}>
+                  <button
+                    type="button"
+                    onClick={() => setShowHeroSection((v) => !v)}
+                    className={styles.disclosureToggle}
+                  >
+                    <span className={styles.disclosureToggleLeft}>
+                      {showHeroSection ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      <ImagePlus size={14} />
+                      <span>+ Add Hero Banner Image (Optional)</span>
+                    </span>
+                    {heroImageUrl.trim() && (
+                      <span className={styles.disclosureStatus}>Added</span>
+                    )}
+                  </button>
+
+                  {showHeroSection && (
+                    <div className={styles.disclosureContent}>
+                      <div className={styles.fieldHeader}>
+                        <span className={styles.helperText}>
+                          Upload an image or paste an HTTPS banner URL.
+                        </span>
+                        {heroImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setHeroImageUrl('')}
+                            className={styles.btnLinkDanger}
+                          >
+                            Clear Image
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="url"
+                        value={heroImageUrl}
+                        onChange={(e) => setHeroImageUrl(e.target.value)}
+                        placeholder="https://..."
+                        className={styles.input}
+                      />
+                      <MediaUploader
+                        value={heroImageUrl ? [heroImageUrl] : []}
+                        onChange={(urls) =>
+                          setHeroImageUrl(urls[0] ? getPublicUrl(urls[0]) : '')
+                        }
+                        folder="broadcasts"
+                        maxFiles={1}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Coupon Block Optional Drawer */}
+              {renderMode !== 'full_html' && (
+                <div className={styles.disclosureBox}>
+                  <button
+                    type="button"
+                    onClick={() => setShowCouponSection((v) => !v)}
+                    className={styles.disclosureToggle}
+                  >
+                    <span className={styles.disclosureToggleLeft}>
+                      {showCouponSection ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      <Tag size={14} />
+                      <span>+ Add Coupon Code Block (Optional)</span>
+                    </span>
+                    {couponCode.trim() && (
+                      <span className={styles.disclosureStatus}>{couponCode.trim()}</span>
+                    )}
+                  </button>
+
+                  {showCouponSection && (
+                    <div className={styles.disclosureContent}>
+                      <div className={styles.fieldHeader}>
+                        <span className={styles.helperText}>
+                          Highlight an active promo code box inside the email.
+                        </span>
+                        {couponCode && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCouponCode('');
+                              setCouponSummary('');
+                            }}
+                            className={styles.btnLinkDanger}
+                          >
+                            Remove Coupon
+                          </button>
+                        )}
+                      </div>
+
+                      <div className={styles.fieldRow2}>
+                        <div>
+                          <label className={styles.label}>Active Coupon</label>
+                          <select
+                            value={
+                              activeCoupons.some((c) => c.code === couponCode) ? couponCode : ''
+                            }
+                            onChange={(e) => {
+                              const code = e.target.value;
+                              setCouponCode(code);
+                              const found = activeCoupons.find((c) => c.code === code);
+                              setCouponSummary(found ? found.summary : '');
+                            }}
+                            className={styles.select}
+                          >
+                            <option value="">Choose active coupon...</option>
+                            {activeCoupons.map((c) => (
+                              <option key={c.id} value={c.code}>
+                                {c.code} — {c.summary}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className={styles.label}>Coupon Code Text</label>
+                          <input
+                            type="text"
+                            value={couponCode}
+                            onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                            placeholder="e.g. DROP20"
+                            className={`${styles.input} ${styles.inputMonoUpper}`}
+                          />
+                        </div>
+                      </div>
+
+                      {couponCode.trim() && (
+                        <div>
+                          <label className={styles.label}>Offer Subtitle Under Code</label>
+                          <input
+                            type="text"
+                            value={couponSummary}
+                            onChange={(e) => setCouponSummary(e.target.value)}
+                            placeholder={
+                              effectiveCouponSummary || 'e.g. Flat 15% OFF on orders above ₹1499'
+                            }
+                            className={styles.input}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Advanced Mode & Preheader Drawer */}
+              <div className={styles.disclosureBox}>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedSection((v) => !v)}
+                  className={styles.disclosureToggle}
+                >
+                  <span className={styles.disclosureToggleLeft}>
+                    {showAdvancedSection ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    <Code2 size={14} />
+                    <span>Advanced: Switch to Body HTML / Full Custom HTML &amp; Preheader</span>
+                  </span>
+                  {renderMode !== 'simple' && (
+                    <span className={styles.disclosureStatus}>
+                      {RENDER_MODE_LABEL[renderMode]}
+                    </span>
+                  )}
+                </button>
+
+                {showAdvancedSection && (
+                  <div className={styles.disclosureContent}>
+                    <div className={styles.fieldHeader}>
+                      <span className={styles.label}>Render Mode</span>
+                      {renderMode === 'full_html' && (
+                        <button
+                          type="button"
+                          onClick={() => setBodyHtml(FULL_HTML_STARTER_EXAMPLE)}
+                          className={styles.inlineChip}
+                        >
+                          Load Starter Full HTML
+                        </button>
+                      )}
+                    </div>
+
+                    <div className={styles.segmented}>
+                      <button
+                        type="button"
+                        onClick={() => setRenderMode('simple')}
+                        className={`${styles.segmentBtn} ${
+                          renderMode === 'simple' ? styles.segmentBtnActive : ''
+                        }`}
+                      >
+                        Simple Mode
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenderMode('body_html')}
+                        className={`${styles.segmentBtn} ${
+                          renderMode === 'body_html' ? styles.segmentBtnActive : ''
+                        }`}
+                      >
+                        Body HTML
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenderMode('full_html')}
+                        className={`${styles.segmentBtn} ${
+                          renderMode === 'full_html' ? styles.segmentBtnActive : ''
+                        }`}
+                      >
+                        Full Custom HTML
+                      </button>
+                    </div>
+
+                    <p className={styles.helperText}>
+                      {renderMode === 'simple' &&
+                        'Plain paragraphs inside the KickoffPro branded email template.'}
+                      {renderMode === 'body_html' &&
+                        'Custom HTML block rendered inside the KickoffPro header and unsubscribe footer.'}
+                      {renderMode === 'full_html' &&
+                        'Standalone full HTML document (bypasses KickoffPro header/footer wrapper). Supports {{first_name}} and {{unsubscribe_url}}.'}
+                    </p>
+
+                    <div className={styles.fieldRow2}>
+                      <div>
+                        <label className={styles.label}>Internal Campaign Name</label>
+                        <input
+                          type="text"
+                          value={name}
+                          onChange={(e) => {
+                            setName(e.target.value);
+                            setCustomNameEdited(true);
+                          }}
+                          placeholder="Internal tracking title..."
+                          className={styles.input}
+                        />
+                      </div>
+
+                      <div>
+                        <label className={styles.label}>Preheader / Inbox Snippet</label>
+                        <input
+                          type="text"
+                          value={previewText}
+                          onChange={(e) => setPreviewText(e.target.value)}
+                          placeholder="Short teaser shown next to subject..."
+                          className={styles.input}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </section>
 
-          {/* 3. Test, Schedule & Send */}
-          <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
-            <div className="flex items-center gap-2">
-              <CalendarClock className="h-4 w-4 text-slate-600" />
-              <h2 className="text-sm font-semibold text-slate-900">
-                3. Schedule &amp; Dispatch
+          {/* STEP 3: Send or Schedule */}
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.stepHeading}>
+                <span className={styles.stepBadge}>3</span>
+                Send or Schedule
               </h2>
             </div>
 
-            {/* Timing Toggle */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => setSendMode('now')}
-                className={`rounded-md border p-3 text-left transition ${
-                  sendMode === 'now'
-                    ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="text-xs font-semibold text-slate-900">Send Immediately</div>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  Queues chunks right away via the OCI worker.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSendMode('schedule')}
-                className={`rounded-md border p-3 text-left transition ${
-                  sendMode === 'schedule'
-                    ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="text-xs font-semibold text-slate-900">
-                  Schedule for Later (IST)
-                </div>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  Held cleanly in queue until your chosen India time.
-                </p>
-              </button>
-            </div>
-
-            {sendMode === 'schedule' && (
-              <div className="rounded-md border border-slate-200 bg-slate-50 p-3.5">
-                <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                  Delivery Date &amp; Time (IST · Asia/Kolkata)
-                </label>
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    type="datetime-local"
-                    value={scheduledIstInput}
-                    onChange={(e) => setScheduledIstInput(e.target.value)}
-                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 tabular-nums focus:border-slate-500 focus:outline-none"
-                  />
-                  <span className="text-xs text-slate-600 tabular-nums">
-                    Will dispatch at:{' '}
-                    <strong className="text-slate-900">
-                      {scheduledUtcIso ? formatIstDateTime(scheduledUtcIso) : 'Select a valid time'}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Test Send Strip */}
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-3.5">
-              <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                Send Instant Test Email Before Launching
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="email"
-                  value={testEmail}
-                  onChange={(e) => setTestEmail(e.target.value)}
-                  placeholder="you@kickoffpro.in"
-                  className="min-w-[220px] flex-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
-                />
+            <div className={styles.fieldStack}>
+              {/* Send Now vs Schedule IST */}
+              <div className={styles.timingGrid}>
                 <button
                   type="button"
-                  disabled={sendingTest}
-                  onClick={handleTestSend}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                  onClick={() => setSendMode('now')}
+                  className={`${styles.timingCard} ${
+                    sendMode === 'now' ? styles.timingCardActive : ''
+                  }`}
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  {sendingTest ? 'Sending Test...' : 'Send Test'}
+                  <span className={styles.timingTitle}>Send Now</span>
+                  <span className={styles.timingSub}>Queues delivery immediately via worker.</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSendMode('schedule')}
+                  className={`${styles.timingCard} ${
+                    sendMode === 'schedule' ? styles.timingCardActive : ''
+                  }`}
+                >
+                  <span className={styles.timingTitle}>Schedule IST</span>
+                  <span className={styles.timingSub}>Dispatch later at a chosen India time.</span>
                 </button>
               </div>
-            </div>
 
-            {/* Launch Button */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-              <div className="text-xs text-slate-600">
-                Audience: <strong className="text-slate-900">{audienceTitle}</strong>{' '}
-                <span className="tabular-nums">({selectedCount} recipients)</span>
+              {sendMode === 'schedule' && (
+                <div className={styles.subPanel}>
+                  <label htmlFor="broadcast-schedule-ist" className={styles.label}>
+                    Scheduled Date &amp; Time (IST · Asia/Kolkata)
+                  </label>
+                  <div className={styles.inlineRow}>
+                    <input
+                      id="broadcast-schedule-ist"
+                      type="datetime-local"
+                      value={scheduledIstInput}
+                      onChange={(e) => setScheduledIstInput(e.target.value)}
+                      className={styles.input}
+                      style={{ width: 'auto' }}
+                    />
+                    <span className={styles.helperText} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      Dispatches at:{' '}
+                      <strong style={{ color: '#0f172a' }}>
+                        {scheduledUtcIso ? formatIstDateTime(scheduledUtcIso) : 'Pick a valid time'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Test Email Bar */}
+              <div className={styles.subPanel}>
+                <label htmlFor="broadcast-test-email" className={styles.label}>
+                  Send Test Email First
+                </label>
+                <div className={styles.inlineRow}>
+                  <input
+                    id="broadcast-test-email"
+                    type="email"
+                    value={testEmail}
+                    onChange={(e) => setTestEmail(e.target.value)}
+                    placeholder="you@kickoffpro.in"
+                    className={`${styles.input} ${styles.inlineRowInput}`}
+                  />
+                  <button
+                    type="button"
+                    disabled={sendingTest}
+                    onClick={handleTestSend}
+                    className={styles.btnSecondary}
+                  >
+                    <Send size={13} />
+                    {sendingTest ? 'Sending...' : 'Send Test'}
+                  </button>
+                </div>
               </div>
 
-              <button
-                type="button"
-                disabled={queuingCampaign || selectedCount === 0}
-                onClick={handleOpenConfirmModal}
-                className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
-              >
-                {sendMode === 'schedule' ? (
-                  <CalendarClock className="h-3.5 w-3.5" />
-                ) : (
-                  <Send className="h-3.5 w-3.5" />
-                )}
-                {sendMode === 'schedule'
-                  ? `Review & Schedule (${selectedCount})`
-                  : `Review & Send Broadcast (${selectedCount})`}
-              </button>
+              {/* Primary CTA */}
+              <div className={styles.launchRow}>
+                <div className={styles.launchSummary}>
+                  Target: <strong>{audienceTitle}</strong> ({selectedCount} recipients)
+                </div>
+
+                <button
+                  type="button"
+                  disabled={queuingCampaign || selectedCount === 0}
+                  onClick={handleOpenConfirmModal}
+                  className={styles.btnPrimary}
+                >
+                  {sendMode === 'schedule' ? <CalendarClock size={15} /> : <Send size={15} />}
+                  {sendMode === 'schedule'
+                    ? `Review & Schedule (${selectedCount})`
+                    : `Review & Send Broadcast (${selectedCount})`}
+                </button>
+              </div>
             </div>
           </section>
         </div>
 
-        {/* RIGHT COLUMN: STICKY LIVE PREVIEW */}
-        <div className="lg:col-span-5">
-          <div className="sticky top-6 overflow-hidden rounded-lg border border-slate-200 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Eye className="h-4 w-4 text-slate-600" />
-                <span className="text-xs font-semibold text-slate-900">
-                  Live Customer Email Preview
-                </span>
-              </div>
+        {/* RIGHT COLUMN (~40%, Sticky): Live Email Preview */}
+        <div className={styles.rightColumn}>
+          <div className={styles.previewCard}>
+            <div className={styles.previewHeader}>
+              <span className={styles.previewTitle}>
+                <Eye size={15} />
+                Live Email Preview
+              </span>
 
-              <div className="inline-flex items-center rounded-md border border-slate-200 bg-white p-0.5">
+              <div className={styles.segmented}>
                 <button
                   type="button"
                   onClick={() => setPreviewViewport('desktop')}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
-                    previewViewport === 'desktop'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                  className={`${styles.segmentBtn} ${
+                    previewViewport === 'desktop' ? styles.segmentBtnActive : ''
                   }`}
                 >
-                  <Monitor className="h-3 w-3" />
+                  <Monitor size={13} />
                   Desktop
                 </button>
                 <button
                   type="button"
                   onClick={() => setPreviewViewport('mobile')}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
-                    previewViewport === 'mobile'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                  className={`${styles.segmentBtn} ${
+                    previewViewport === 'mobile' ? styles.segmentBtnActive : ''
                   }`}
                 >
-                  <Smartphone className="h-3 w-3" />
-                  Mobile 375px
+                  <Smartphone size={13} />
+                  Mobile
                 </button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2 text-[11px] text-slate-500">
+            <div className={styles.previewSubbar}>
               <span>
-                Mode: <strong className="text-slate-800">{RENDER_MODE_LABEL[renderMode]}</strong>
+                Mode: <strong style={{ color: '#0f172a' }}>{RENDER_MODE_LABEL[renderMode]}</strong>
               </span>
               <span>
-                Previewing <code className="rounded bg-slate-100 px-1">{'{{first_name}}'}</code> as{' '}
-                <strong className="text-slate-800">Alex</strong>
+                <code style={{ background: '#f1f5f9', padding: '1px 4px', borderRadius: 3 }}>
+                  {'{{first_name}}'}
+                </code>{' '}
+                → <strong style={{ color: '#0f172a' }}>Alex</strong>
               </span>
             </div>
 
-            <div className="bg-slate-100 p-3">
+            <div className={styles.previewStage}>
               <div
-                className={`mx-auto overflow-hidden rounded border border-slate-200 bg-white transition-all ${
-                  previewViewport === 'mobile' ? 'w-[375px] max-w-full' : 'w-full'
-                }`}
+                className={
+                  previewViewport === 'mobile'
+                    ? styles.previewFrameMobile
+                    : styles.previewFrameDesktop
+                }
               >
                 <iframe
                   title="Broadcast Email Live Preview"
                   srcDoc={previewHtml}
                   sandbox="allow-same-origin"
-                  className="h-[680px] w-full bg-white"
+                  className={styles.previewIframe}
                 />
               </div>
             </div>
@@ -1168,116 +1230,104 @@ export default function AdminBroadcastsPage() {
         </div>
       </div>
 
-      {/* Bottom Section: Campaign & Delivery History */}
-      <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+      {/* Campaign History (Full Width) */}
+      <section className={styles.historyCard}>
+        <div className={styles.historyHeader}>
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Recent Campaigns &amp; Delivery History
-            </h2>
-            <p className="text-xs text-slate-500">
-              Scheduled, queued, in-progress, and sent email campaigns (all timestamps in IST).
+            <h2 className={styles.historyTitle}>Campaign History</h2>
+            <p className={styles.historySub}>
+              Scheduled, active, completed, and cancelled campaigns (all timestamps in IST).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => loadData(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => loadData(true)} className={styles.btnSecondary}>
+            <RefreshCw size={13} />
             Refresh
           </button>
         </div>
 
         {campaigns.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500">
+          <div className={styles.loadingBox} style={{ border: 'none' }}>
             No broadcast campaigns created yet.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
                 <tr>
-                  <th className="px-5 py-2.5">Campaign</th>
-                  <th className="px-4 py-2.5">Mode / Audience</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Progress</th>
-                  <th className="px-4 py-2.5">Timing (IST)</th>
-                  <th className="px-5 py-2.5 text-right">Actions</th>
+                  <th>Campaign</th>
+                  <th>Mode / Audience</th>
+                  <th>Status</th>
+                  <th>Delivery</th>
+                  <th>Timing (IST)</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {campaigns.map((c) => {
                   const canCancel =
-                    c.status === 'scheduled' ||
-                    c.status === 'queued' ||
-                    c.status === 'sending';
+                    c.status === 'scheduled' || c.status === 'queued' || c.status === 'sending';
+                  const statusInfo = STATUS_META[c.status] || STATUS_META.draft;
                   const modeKey: BroadcastRenderMode =
                     c.render_mode && ['simple', 'body_html', 'full_html'].includes(c.render_mode)
                       ? c.render_mode
                       : 'body_html';
                   return (
-                    <tr key={c.id} className="hover:bg-slate-50">
-                      <td className="px-5 py-3">
-                        <div className="font-semibold text-slate-900">{c.name}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">{c.subject}</div>
-                        {c.coupon_code && (
-                          <span className="mt-1 inline-block rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                            {c.coupon_code}
-                          </span>
-                        )}
-                        {c.last_error && (
-                          <div className="mt-1 text-[11px] text-red-600">{c.last_error}</div>
-                        )}
+                    <tr key={c.id}>
+                      <td>
+                        <div className={styles.campaignName}>{c.name}</div>
+                        <div className={styles.campaignSubject}>{c.subject}</div>
+                        {c.coupon_code && <span className={styles.couponTag}>{c.coupon_code}</span>}
+                        {c.last_error && <div className={styles.campaignError}>{c.last_error}</div>}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        <div className="font-medium text-slate-800">
+                      <td>
+                        <div style={{ fontWeight: 600, color: '#0f172a' }}>
                           {RENDER_MODE_LABEL[modeKey]}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">{c.audience_mode}</div>
+                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                          {c.audience_mode}
+                        </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`inline-block rounded border px-2 py-0.5 text-[11px] font-medium uppercase ${
-                            STATUS_BADGE[c.status]
-                          }`}
-                        >
-                          {c.status}
+                      <td>
+                        <span className={`${styles.statusPill} ${statusInfo.className}`}>
+                          {statusInfo.label}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-slate-700 tabular-nums">
+                      <td>
                         <div>
-                          <span className="font-semibold text-emerald-700">{c.sent_count}</span> /{' '}
-                          {c.total_recipients} sent
+                          <span className={styles.progressNum}>{c.sent_count}</span> /{' '}
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            {c.total_recipients}
+                          </span>{' '}
+                          sent
                         </div>
                         {(c.failed_count > 0 || c.suppressed_count > 0) && (
-                          <div className="mt-0.5 text-[11px] text-slate-500">
+                          <div className={styles.progressSub}>
                             {c.failed_count} failed · {c.suppressed_count} suppressed
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-slate-600 tabular-nums">
+                      <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                         {c.scheduled_for ? (
                           <div>
-                            <div className="text-[11px] font-medium text-slate-800">
-                              Sched: {formatIstDateTime(c.scheduled_for)}
+                            <div style={{ fontWeight: 600, color: '#0f172a' }}>
+                              {formatIstDateTime(c.scheduled_for)}
                             </div>
-                            <div className="text-[11px] text-slate-400">
+                            <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
                               Created: {formatIstDateTime(c.created_at)}
                             </div>
                           </div>
                         ) : (
-                          <div>{formatIstDateTime(c.created_at)}</div>
+                          formatIstDateTime(c.created_at)
                         )}
                       </td>
-                      <td className="px-5 py-3 text-right">
-                        <div className="inline-flex items-center gap-2">
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div className={styles.historyActions}>
                           <button
                             type="button"
                             onClick={() => handleCloneCampaign(c)}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                            className={styles.btnSecondary}
                           >
-                            <Copy className="h-3 w-3" />
+                            <Copy size={12} />
                             Clone
                           </button>
                           {canCancel && (
@@ -1285,7 +1335,7 @@ export default function AdminBroadcastsPage() {
                               type="button"
                               disabled={cancellingId === c.id}
                               onClick={() => handleCancelCampaign(c.id, c.name)}
-                              className="rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                              className={styles.btnDangerOutline}
                             >
                               {cancellingId === c.id ? 'Cancelling...' : 'Cancel'}
                             </button>
@@ -1303,49 +1353,45 @@ export default function AdminBroadcastsPage() {
 
       {/* Pre-Send Confirmation Modal */}
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
-          <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl">
-            <h3 className="text-base font-semibold text-slate-900">
+        <div className={styles.modalBackdrop} onClick={() => !queuingCampaign && setConfirmOpen(false)}>
+          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+            <h3 className={styles.modalTitle}>
               {sendMode === 'schedule'
                 ? 'Confirm Scheduled Broadcast'
                 : 'Confirm Broadcast Dispatch'}
             </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Double-check your audience, mode, and timing before queuing emails to customer inboxes.
+            <p className={styles.modalSub}>
+              Review recipient segment, mode, and timing before queuing emails.
             </p>
 
-            <dl className="mt-4 space-y-2.5 rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs">
-              <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Campaign</dt>
-                <dd className="text-right font-medium text-slate-900">{name}</dd>
+            <dl className={styles.summaryList}>
+              <div className={styles.summaryRow}>
+                <dt>Campaign</dt>
+                <dd>{effectiveCampaignName}</dd>
               </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Subject</dt>
-                <dd className="text-right font-medium text-slate-900">{subject}</dd>
+              <div className={styles.summaryRow}>
+                <dt>Subject</dt>
+                <dd>{subject}</dd>
               </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Audience</dt>
-                <dd className="text-right font-semibold text-slate-900 tabular-nums">
+              <div className={styles.summaryRow}>
+                <dt>Audience</dt>
+                <dd>
                   {audienceTitle} ({selectedCount})
                 </dd>
               </div>
-              <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Mode</dt>
-                <dd className="text-right font-medium text-slate-900">
-                  {RENDER_MODE_LABEL[renderMode]}
-                </dd>
+              <div className={styles.summaryRow}>
+                <dt>Mode</dt>
+                <dd>{RENDER_MODE_LABEL[renderMode]}</dd>
               </div>
               {couponCode.trim() && renderMode !== 'full_html' && (
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Coupon</dt>
-                  <dd className="text-right font-mono font-semibold text-slate-900">
-                    {couponCode.trim().toUpperCase()}
-                  </dd>
+                <div className={styles.summaryRow}>
+                  <dt>Coupon</dt>
+                  <dd>{couponCode.trim().toUpperCase()}</dd>
                 </div>
               )}
-              <div className="flex justify-between gap-3 border-t border-slate-200 pt-2">
-                <dt className="text-slate-500">Delivery Time</dt>
-                <dd className="text-right font-semibold text-slate-900 tabular-nums">
+              <div className={`${styles.summaryRow} ${styles.summaryDivider}`}>
+                <dt>Delivery Time</dt>
+                <dd>
                   {sendMode === 'schedule' && scheduledUtcIso
                     ? formatIstDateTime(scheduledUtcIso)
                     : 'Immediately (Queued Now)'}
@@ -1353,12 +1399,12 @@ export default function AdminBroadcastsPage() {
               </div>
             </dl>
 
-            <div className="mt-5 flex items-center justify-end gap-2.5">
+            <div className={styles.modalActions}>
               <button
                 type="button"
                 disabled={queuingCampaign}
                 onClick={() => setConfirmOpen(false)}
-                className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className={styles.btnSecondary}
               >
                 Go Back
               </button>
@@ -1366,7 +1412,7 @@ export default function AdminBroadcastsPage() {
                 type="button"
                 disabled={queuingCampaign}
                 onClick={handleConfirmedDispatch}
-                className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                className={styles.btnPrimary}
               >
                 {queuingCampaign
                   ? 'Queuing...'
