@@ -1,11 +1,13 @@
 'use client';
 
+import { ArrowDown, ArrowUp, Plus, Trash2, Zap } from 'lucide-react';
 import MediaUploader from '@/components/admin/MediaUploader';
 import {
   QUALITY_PRESET_TEMPLATES,
   type QualityHighlightRow,
   type QualityPresetTemplate,
 } from '@/lib/catalog/qualityTemplates';
+import styles from './productEditor.module.css';
 
 interface QualityHighlightsEditorProps {
   gsm: string;
@@ -66,87 +68,67 @@ export default function QualityHighlightsEditor({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-      {/* One-Click Presets */}
+    <div className={styles.fieldStack}>
       <div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            marginBottom: 8,
-          }}
-        >
-          <span className="input-label" style={{ margin: 0 }}>
-            Fabric &amp; Quality Templates (One-Click Fill)
-          </span>
+        <div className={styles.fieldHeader}>
+          <span className={styles.label}>Fabric &amp; Quality Templates</span>
           {rows.length > 0 && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ width: 'auto', color: 'var(--text-muted)' }}
+              className={styles.btnGhostDanger}
               onClick={() => onRowsChange([])}
             >
               Clear Rows
             </button>
           )}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className={styles.chipRow}>
           {QUALITY_PRESET_TEMPLATES.map((preset) => (
             <button
               key={preset.id}
               type="button"
-              className="btn btn-secondary btn-sm"
-              style={{ width: 'auto' }}
+              className={styles.btnSecondary}
               onClick={() => applyPreset(preset)}
             >
-              ⚡ {preset.label}
+              <Zap size={12} />
+              {preset.label}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Quick Above-the-Fold Spec Pills */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-          gap: 'var(--space-3)',
-        }}
-      >
-        <div className="input-group">
-          <label className="input-label">Fabric Weight (GSM)</label>
+      <div className={styles.fieldRow2}>
+        <div>
+          <label className={styles.label}>Fabric Weight (GSM)</label>
           <input
-            className="input-field"
+            className={styles.input}
             value={gsm}
             onChange={(e) => onSpecsChange({ gsm: e.target.value })}
             placeholder="e.g. 220 GSM"
           />
         </div>
-        <div className="input-group">
-          <label className="input-label">Fabric Composition</label>
+        <div>
+          <label className={styles.label}>Fabric Composition</label>
           <input
-            className="input-field"
+            className={styles.input}
             value={fabric}
             onChange={(e) => onSpecsChange({ fabric: e.target.value })}
             placeholder="e.g. 100% Combed Cotton"
           />
         </div>
-        <div className="input-group">
-          <label className="input-label">Fit Type</label>
+        <div>
+          <label className={styles.label}>Fit Type</label>
           <input
-            className="input-field"
+            className={styles.input}
             value={fit}
             onChange={(e) => onSpecsChange({ fit: e.target.value })}
             placeholder="e.g. Regular Everyday Fit"
           />
         </div>
-        <div className="input-group">
-          <label className="input-label">Model Info</label>
+        <div>
+          <label className={styles.label}>Model Info</label>
           <input
-            className="input-field"
+            className={styles.input}
             value={modelInfo}
             onChange={(e) => onSpecsChange({ modelInfo: e.target.value })}
             placeholder={`e.g. Model is 5'10" wearing L`}
@@ -154,111 +136,80 @@ export default function QualityHighlightsEditor({
         </div>
       </div>
 
-      {/* Below-the-Fold Rectangular Storytelling Rows */}
       <div>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: 8,
-            gap: 8,
-          }}
-        >
+        <div className={styles.fieldHeader}>
           <div>
-            <div className="input-label" style={{ margin: 0 }}>
+            <div className={styles.label}>
               Below-the-Fold Quality Showcase Rows ({rows.length})
             </div>
-            <p className="text-xs text-muted" style={{ margin: '2px 0 0 0' }}>
-              Displayed cleanly row-by-row below the description. Leave empty to hide on PDP.
-            </p>
+            <div className={styles.labelHint}>
+              Displayed cleanly row-by-row on the product page. Leave empty to hide.
+            </div>
           </div>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
-            style={{ width: 'auto', whiteSpace: 'nowrap' }}
+            className={styles.btnSecondary}
             onClick={addRow}
           >
-            + Add Row
+            <Plus size={13} />
+            Add Row
           </button>
         </div>
 
         {rows.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className={styles.fieldStack} style={{ marginTop: 10 }}>
             {rows.map((row, idx) => (
-              <div
-                key={idx}
-                style={{
-                  border: '1px solid var(--border-color)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: 12,
-                  background: 'var(--bg-secondary)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <span className="text-xs text-muted" style={{ fontWeight: 700 }}>
+              <div key={idx} className={styles.highlightRowCard}>
+                <div className={styles.highlightRowTop}>
+                  <span className={styles.labelHint} style={{ fontWeight: 700 }}>
                     Row #{idx + 1}
                   </span>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className={styles.chipRow}>
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ width: 'auto', padding: '2px 8px' }}
+                      className={styles.btnSecondary}
+                      style={{ padding: '4px 7px' }}
                       disabled={idx === 0}
                       onClick={() => moveRow(idx, -1)}
+                      aria-label="Move row up"
                     >
-                      ↑
+                      <ArrowUp size={12} />
                     </button>
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ width: 'auto', padding: '2px 8px' }}
+                      className={styles.btnSecondary}
+                      style={{ padding: '4px 7px' }}
                       disabled={idx === rows.length - 1}
                       onClick={() => moveRow(idx, 1)}
+                      aria-label="Move row down"
                     >
-                      ↓
+                      <ArrowDown size={12} />
                     </button>
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ width: 'auto', color: 'var(--error)', padding: '2px 8px' }}
+                      className={styles.btnGhostDanger}
                       onClick={() => removeRow(idx)}
                     >
+                      <Trash2 size={12} />
                       Remove
                     </button>
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(110px, 160px) 1fr',
-                    gap: 10,
-                  }}
-                >
-                  <div className="input-group">
-                    <label className="input-label">Badge Label</label>
+                <div className={styles.highlightBadgeInputGrid}>
+                  <div>
+                    <label className={styles.label}>Badge Label</label>
                     <input
-                      className="input-field"
+                      className={styles.input}
                       value={row.badge}
                       onChange={(e) => updateRow(idx, { badge: e.target.value })}
                       placeholder="FABRIC"
                     />
                   </div>
-                  <div className="input-group">
-                    <label className="input-label">Row Headline</label>
+                  <div>
+                    <label className={styles.label}>Row Headline</label>
                     <input
-                      className="input-field"
+                      className={styles.input}
                       value={row.title}
                       onChange={(e) => updateRow(idx, { title: e.target.value })}
                       placeholder="100% Super Combed Bio-Washed Cotton"
@@ -266,21 +217,19 @@ export default function QualityHighlightsEditor({
                   </div>
                 </div>
 
-                <div className="input-group">
-                  <label className="input-label">Detail Copy</label>
+                <div>
+                  <label className={styles.label}>Detail Copy</label>
                   <textarea
-                    className="input-field"
+                    className={styles.textarea}
                     rows={2}
                     value={row.subtitle}
                     onChange={(e) => updateRow(idx, { subtitle: e.target.value })}
-                    placeholder="Concise explanation of fabric weight, breathability, shrinkage control, stitch quality, or care..."
+                    placeholder="Concise explanation of fabric weight, breathability, shrinkage control, or stitch quality..."
                   />
                 </div>
 
                 <div>
-                  <label className="input-label" style={{ marginBottom: 4 }}>
-                    Optional Visual / Swatch Photo
-                  </label>
+                  <label className={styles.label}>Optional Visual / Swatch Photo</label>
                   <MediaUploader
                     value={row.image ? [row.image] : []}
                     onChange={(urls) => updateRow(idx, { image: urls[0] || null })}

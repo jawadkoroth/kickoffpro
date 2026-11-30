@@ -1,34 +1,41 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
+import {
+  AlertTriangle,
+  ArchiveRestore,
+  CheckCircle2,
+  ExternalLink,
+  Image as ImageIcon,
+  Package,
+  Palette,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/hooks/useToast';
 import { getPublicUrl } from '@/lib/media';
+import {
+  APPAREL_CATEGORIES,
+  resolveCategoryLabel,
+} from '@/lib/catalog/categories';
+import {
+  getSwatchBackground,
+  normalizeHexColor,
+} from '@/lib/catalog/colorSwatches';
 import styles from './products.module.css';
 
-/**
- * /admin/products — luxury inventory surface.
- *
- * Architecture preserved verbatim from the previous iteration:
- *   - Loads products + inventory in two queries (no schema/RLS change).
- *   - Archive / restore go through /api/admin/products/[id] so server
- *     authorisation, RLS, and audit logging keep working unchanged.
- *   - is_active toggle and per-size stock writes go direct via the
- *     RLS-enforced client.
- *
- * Visual layer is owned entirely by `products.module.css`. The page
- * is a calm row list with a sticky toolbar (search · status filter ·
- * sort · count · +Add). Stock-by-size editing is preserved but
- * collapsed by default behind an expand chevron, so the catalogue
- * scans cleanly at rest.
- */
+interface InventoryRow {
+  size: string;
+  stock: number;
+  low_stock_alert?: boolean;
+}
 
-interface InventoryRow { size: string; stock: number; low_stock_alert?: boolean }
-
-interface Product {
+interface ProductRow {
   id: string;
   name: string;
   slug: string;
@@ -38,163 +45,215 @@ interface Product {
   archived_at: string | null;
   category: string | null;
   variety: string | null;
+  style_group: string | null;
+  color_name: string | null;
+  color_hex: string | null;
+  color_secondary_hex: string | null;
   is_cart_upsell: boolean;
   images: string[] | null;
   created_at: string;
-  inventory?: InventoryRow[];
+  inventory: InventoryRow[];
 }
 
-type StatusFilter = 'all' | 'live' | 'inactive' | 'archived';
-type SortKey =
-  | 'newest'
-  | 'oldest'
-  | 'price_asc'
-  | 'price_desc'
-  | 'stock_desc';
+type StatusFilter = 'all' | 'active' | 'draft' | 'archived';
+type StockFilter = 'all' | 'low' | 'out';
 
-export default function AdminProducts() {
-  const [products, setProducts] = useState<Product[]>([]);
+const LOW_STOCK_THRESHOLD = 5;
+
+function getTotalUnits(inv: InventoryRow[]): number {
+  return inv.reduce((sum, i) => sum + (Number(i.stock) || 0), 0);
+}
+
+function isProductOutOfStock(p: ProductRow): boolean {
+  if (p.inventory.length === 0) return false;
+  return getTotalUnits(p.inventory) === 0;
+}
+
+function isProductLowStock(p: ProductRow): boolean {
+  const total = getTotalUnits(p.inventory);
+  if (total === 0) return false;
+  if (total <= 10) return true;
+  return p.inventory.some((i) => i.stock <= LOW_STOCK_THRESHOLD || Boolean(i.low_stock_alert));
+}
+
+function formatPriceRs(paise: number): string {
+  return `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
+}
+
+export default function AdminProductsPage() {
+  const [products, setProducts] = useState<ProductRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<StatusFilter>('live');
-  const [sort, setSort] = useState<SortKey>('newest');
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  const [archiving, setArchiving] = useState<Product | null>(null);
-  const [archivePending, setArchivePending] = useState(false);
-  const [archiveError, setArchiveError] = useState('');
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [stockFilter, setStockFilter] = useState<StockFilter>('all');
+
+  const [deletingProduct, setDeletingProduct] = useState<ProductRow | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
   const { toast, showToast } = useToast();
   const searchParams = useSearchParams();
 
-  // Archived rows must be fetched whenever the filter could include
-  // them. Re-fetching on every filter change keeps the data model
-  // simple; the cost is one query per toggle.
-  const includeArchivedInFetch = status === 'all' || status === 'archived';
-
-  useEffect(() => {
-    fetchProducts(includeArchivedInFetch);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [includeArchivedInFetch]);
-
-  useEffect(() => {
-    if (searchParams.get('saved') === '1') {
-      showToast('Product saved', 'success');
-      window.history.replaceState({}, '', '/admin/products');
-    }
-  }, [searchParams, showToast]);
-
-  async function fetchProducts(includeArchived: boolean) {
+  const fetchProducts = useCallback(async () => {
     setLoading(true);
     const supabase = createClient();
-    let query = supabase
+    const { data, error } = await supabase
       .from('products')
       .select(
-        'id, name, slug, price_paise, sale_price_paise, is_active, archived_at, category, variety, is_cart_upsell, images, created_at',
+        'id, name, slug, price_paise, sale_price_paise, is_active, archived_at, category, variety, style_group, color_name, color_hex, color_secondary_hex, is_cart_upsell, images, created_at',
       )
       .order('created_at', { ascending: false });
-    if (!includeArchived) query = query.is('archived_at', null);
 
-    const { data } = await query;
-    if (!data) {
-      showToast('Failed to load products', 'error');
+    if (error || !data) {
+      showToast('Failed to load products catalog', 'error');
       setLoading(false);
       return;
     }
 
     const ids = data.map((p) => p.id);
-    let inv: { product_id: string; size: string; stock: number; low_stock_alert?: boolean }[] = [];
+    let invRows: Array<{
+      product_id: string;
+      size: string;
+      stock: number;
+      low_stock_alert?: boolean;
+    }> = [];
     if (ids.length > 0) {
-      const { data: invRows } = await supabase
+      const { data: invData } = await supabase
         .from('inventory')
         .select('product_id, size, stock, low_stock_alert')
         .in('product_id', ids);
-      inv = invRows ?? [];
+      invRows = invData ?? [];
     }
 
-    const enriched: Product[] = data.map((p) => ({
-      ...p,
-      is_cart_upsell: Boolean(p.is_cart_upsell),
-      images: Array.isArray(p.images) ? (p.images as string[]) : null,
-      inventory: inv
+    const sizeOrder = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL'];
+    const enriched: ProductRow[] = data.map((p) => {
+      const inv = invRows
         .filter((i) => i.product_id === p.id)
-        .sort((a, b) => a.size.localeCompare(b.size)),
-    }));
+        .sort((a, b) => {
+          const ai = sizeOrder.indexOf(a.size.toUpperCase());
+          const bi = sizeOrder.indexOf(b.size.toUpperCase());
+          if (ai !== -1 && bi !== -1) return ai - bi;
+          if (ai !== -1) return -1;
+          if (bi !== -1) return 1;
+          return a.size.localeCompare(b.size);
+        });
+      return {
+        ...p,
+        is_cart_upsell: Boolean(p.is_cart_upsell),
+        images: Array.isArray(p.images) ? (p.images as string[]) : null,
+        inventory: inv,
+      };
+    });
+
     setProducts(enriched);
     setLoading(false);
-  }
+  }, [showToast]);
 
-  // -------- Filtering + sorting (client side) --------------------
+  useEffect(() => {
+    fetchProducts();
+  }, [fetchProducts]);
+
+  useEffect(() => {
+    if (searchParams.get('saved') === '1') {
+      showToast('Product saved successfully', 'success');
+      window.history.replaceState({}, '', '/admin/products');
+    }
+  }, [searchParams, showToast]);
+
+  const kpis = useMemo(() => {
+    const nonArchived = products.filter((p) => p.archived_at === null);
+    return {
+      total: nonArchived.length,
+      active: nonArchived.filter((p) => p.is_active).length,
+      lowStock: nonArchived.filter(isProductLowStock).length,
+      outOfStock: nonArchived.filter(isProductOutOfStock).length,
+    };
+  }, [products]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let rows = products.slice();
-
-    if (status === 'live') {
-      rows = rows.filter((p) => p.archived_at === null && p.is_active);
-    } else if (status === 'inactive') {
-      rows = rows.filter((p) => p.archived_at === null && !p.is_active);
-    } else if (status === 'archived') {
-      rows = rows.filter((p) => p.archived_at !== null);
-    }
-
-    if (q) {
-      rows = rows.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.slug.toLowerCase().includes(q) ||
-          (p.category ?? '').toLowerCase().includes(q) ||
-          (p.variety ?? '').toLowerCase().includes(q),
-      );
-    }
-
-    const totalStock = (p: Product) =>
-      (p.inventory ?? []).reduce((s, i) => s + i.stock, 0);
-    const livePrice = (p: Product) => p.sale_price_paise ?? p.price_paise;
-
-    rows.sort((a, b) => {
-      switch (sort) {
-        case 'oldest':
-          return a.created_at.localeCompare(b.created_at);
-        case 'price_asc':
-          return livePrice(a) - livePrice(b);
-        case 'price_desc':
-          return livePrice(b) - livePrice(a);
-        case 'stock_desc':
-          return totalStock(b) - totalStock(a);
-        case 'newest':
-        default:
-          return b.created_at.localeCompare(a.created_at);
+    return products.filter((p) => {
+      if (statusFilter === 'active') {
+        if (p.archived_at !== null || !p.is_active) return false;
+      } else if (statusFilter === 'draft') {
+        if (p.archived_at !== null || p.is_active) return false;
+      } else if (statusFilter === 'archived') {
+        if (p.archived_at === null) return false;
+      } else {
+        // 'all' non-archived by default
+        if (p.archived_at !== null) return false;
       }
-    });
-    return rows;
-  }, [products, status, search, sort]);
 
-  // -------- Actions ----------------------------------------------
-  async function confirmArchive() {
-    if (!archiving || archivePending) return;
-    setArchivePending(true);
-    setArchiveError('');
+      if (categoryFilter !== 'all' && (p.category || '') !== categoryFilter) {
+        return false;
+      }
+
+      if (stockFilter === 'low' && !isProductLowStock(p)) return false;
+      if (stockFilter === 'out' && !isProductOutOfStock(p)) return false;
+
+      if (q) {
+        const hay = [
+          p.name,
+          p.slug,
+          p.style_group ?? '',
+          p.color_name ?? '',
+          p.category ?? '',
+          p.variety ?? '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [products, search, categoryFilter, statusFilter, stockFilter]);
+
+  async function toggleActive(product: ProductRow) {
+    if (product.archived_at !== null) return;
+    const supabase = createClient();
+    const nextState = !product.is_active;
+    const { error } = await supabase
+      .from('products')
+      .update({ is_active: nextState })
+      .eq('id', product.id);
+    if (error) {
+      showToast('Failed to update product status', 'error');
+      return;
+    }
+    setProducts((prev) =>
+      prev.map((p) => (p.id === product.id ? { ...p, is_active: nextState } : p)),
+    );
+    showToast(`Product set to ${nextState ? 'Active' : 'Draft'}`, 'success');
+  }
+
+  async function confirmArchiveDelete() {
+    if (!deletingProduct || deletePending) return;
+    setDeletePending(true);
+    setDeleteError('');
     try {
-      const res = await fetch(`/api/admin/products/${archiving.id}`, {
+      const res = await fetch(`/api/admin/products/${deletingProduct.id}`, {
         method: 'DELETE',
       });
       const data = await res.json();
-      if (!data.success) {
-        setArchiveError(data.error || 'Failed to archive product');
-        setArchivePending(false);
+      if (!data?.success) {
+        setDeleteError(data?.error || 'Failed to delete/archive product');
+        setDeletePending(false);
         return;
       }
-      setArchiving(null);
-      setArchivePending(false);
-      showToast('Product archived', 'success');
-      await fetchProducts(includeArchivedInFetch);
-    } catch (err) {
-      console.error('[PRODUCT_ARCHIVE]', err);
-      setArchiveError('Network error. Please try again.');
-      setArchivePending(false);
+      setDeletingProduct(null);
+      setDeletePending(false);
+      showToast('Product archived cleanly', 'success');
+      await fetchProducts();
+    } catch {
+      setDeleteError('Network error while archiving product.');
+      setDeletePending(false);
     }
   }
 
-  async function restoreProduct(product: Product) {
+  async function restoreProduct(product: ProductRow) {
     try {
       const res = await fetch(`/api/admin/products/${product.id}`, {
         method: 'POST',
@@ -202,160 +261,114 @@ export default function AdminProducts() {
         body: JSON.stringify({ op: 'restore' }),
       });
       const data = await res.json();
-      if (!data.success) {
-        showToast(data.error || 'Failed to restore', 'error');
+      if (!data?.success) {
+        showToast(data?.error || 'Failed to restore product', 'error');
         return;
       }
-      showToast('Product restored', 'success');
-      await fetchProducts(includeArchivedInFetch);
-    } catch (err) {
-      console.error('[PRODUCT_RESTORE]', err);
-      showToast('Network error', 'error');
+      showToast('Product restored cleanly', 'success');
+      await fetchProducts();
+    } catch {
+      showToast('Network error while restoring product', 'error');
     }
   }
 
-  async function toggleActive(id: string, isActive: boolean) {
-    const supabase = createClient();
-    const { error } = await supabase
-      .from('products')
-      .update({ is_active: !isActive })
-      .eq('id', id);
-    if (error) {
-      showToast('Failed to toggle status', 'error');
-      return;
-    }
-    showToast(`Product ${!isActive ? 'activated' : 'deactivated'}`, 'success');
-    // Optimistic local update — avoids a full re-fetch and keeps
-    // the row's expand state intact.
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, is_active: !isActive } : p)),
-    );
-  }
-
-  async function updateStock(productId: string, size: string, newStock: number) {
-    const clamped = Math.max(0, newStock);
-    const supabase = createClient();
-    const { error } = await supabase
-      .from('inventory')
-      .update({ stock: clamped })
-      .eq('product_id', productId)
-      .eq('size', size);
-    if (error) {
-      showToast('Failed to update stock', 'error');
-      return;
-    }
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === productId
-          ? {
-              ...p,
-              inventory: (p.inventory ?? []).map((i) =>
-                i.size === size ? { ...i, stock: clamped } : i,
-              ),
-            }
-          : p,
-      ),
-    );
-  }
-
-  async function toggleLowStockAlert(productId: string, size: string, current: boolean) {
-    const next = !current;
-    const supabase = createClient();
-    const { error } = await supabase
-      .from('inventory')
-      .update({ low_stock_alert: next })
-      .eq('product_id', productId)
-      .eq('size', size);
-    if (error) {
-      showToast('Failed to update low-stock alert', 'error');
-      return;
-    }
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === productId
-          ? {
-              ...p,
-              inventory: (p.inventory ?? []).map((i) =>
-                i.size === size ? { ...i, low_stock_alert: next } : i,
-              ),
-            }
-          : p,
-      ),
-    );
-  }
-
-  function toggleExpand(id: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  // -------- Helpers ----------------------------------------------
-  const formatPrice = (paise: number) =>
-    '₹' + (paise / 100).toLocaleString('en-IN');
-  const totalStock = (inv: InventoryRow[] | undefined) =>
-    (inv ?? []).reduce((s, i) => s + i.stock, 0);
-  const stockClass = (n: number) =>
-    n === 0 ? styles.stockOut : n <= 10 ? styles.stockLow : styles.stockHigh;
-
-  // -------- Render -----------------------------------------------
   return (
     <div className={styles.page}>
+      {/* Header Bar */}
       <header className={styles.header}>
-        <div className={styles.titleBlock}>
+        <div>
+          <p className={styles.eyebrow}>KickoffPro · Catalog</p>
           <h1 className={styles.title}>Products</h1>
-          <span className={styles.count}>
-            {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
-          </span>
+          <p className={styles.subtitle}>
+            Manage apparel SKUs, linked colorway groups, pricing, and per-size inventory.
+          </p>
         </div>
-        <Link href="/admin/products/new" className={`btn btn-primary btn-sm ${styles.addCta}`}>
-          + Add Product
+
+        <Link href="/admin/products/new" className={styles.btnPrimary}>
+          <Plus size={15} />
+          Add Product
         </Link>
       </header>
 
+      {/* Compact 4-Card KPI Strip */}
+      <section className={styles.kpiGrid}>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Total Products</span>
+            <Package size={14} color="#64748b" />
+          </div>
+          <div className={styles.kpiValue}>{kpis.total}</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Active</span>
+            <CheckCircle2 size={14} color="#047857" />
+          </div>
+          <div className={styles.kpiValue}>{kpis.active}</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Low Stock</span>
+            <AlertTriangle size={14} color="#b45309" />
+          </div>
+          <div className={styles.kpiValue}>{kpis.lowStock}</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Out of Stock</span>
+            <AlertTriangle size={14} color="#b91c1c" />
+          </div>
+          <div className={styles.kpiValue}>{kpis.outOfStock}</div>
+        </div>
+      </section>
+
+      {/* Unified Filter & Search Toolbar */}
       <div className={styles.toolbar}>
-        <div className={styles.search}>
-          <span className={styles.searchIcon} aria-hidden>⌕</span>
+        <div className={styles.searchWrap}>
+          <Search size={14} className={styles.searchIcon} />
           <input
             type="search"
-            className={styles.searchInput}
-            placeholder="Search name, slug or category…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search products"
+            placeholder="Search title, slug, style_group, or color..."
+            className={styles.searchInput}
           />
-          {search && (
-            <button
-              type="button"
-              className={styles.searchClear}
-              onClick={() => setSearch('')}
-              aria-label="Clear search"
-            >
-              ×
-            </button>
-          )}
         </div>
+
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className={styles.select}
+          aria-label="Filter by category"
+        >
+          <option value="all">All Categories</option>
+          {APPAREL_CATEGORIES.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label}
+            </option>
+          ))}
+        </select>
 
         <div className={styles.segmented} role="tablist" aria-label="Filter by status">
           {(
             [
-              ['live', 'Live'],
-              ['inactive', 'Inactive'],
-              ['archived', 'Archived'],
               ['all', 'All'],
+              ['active', 'Active'],
+              ['draft', 'Draft'],
+              ['archived', 'Archived'],
             ] as [StatusFilter, string][]
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               role="tab"
-              aria-selected={status === key}
-              onClick={() => setStatus(key)}
-              className={`${styles.segmentedBtn} ${
-                status === key ? styles.segmentedBtnActive : ''
+              aria-selected={statusFilter === key}
+              onClick={() => setStatusFilter(key)}
+              className={`${styles.segmentBtn} ${
+                statusFilter === key ? styles.segmentBtnActive : ''
               }`}
             >
               {label}
@@ -364,373 +377,304 @@ export default function AdminProducts() {
         </div>
 
         <select
-          className={styles.sort}
-          value={sort}
-          onChange={(e) => setSort(e.target.value as SortKey)}
-          aria-label="Sort products"
+          value={stockFilter}
+          onChange={(e) => setStockFilter(e.target.value as StockFilter)}
+          className={styles.select}
+          aria-label="Filter by stock level"
         >
-          <option value="newest">Newest</option>
-          <option value="oldest">Oldest</option>
-          <option value="price_desc">Price · high → low</option>
-          <option value="price_asc">Price · low → high</option>
-          <option value="stock_desc">Stock · high → low</option>
+          <option value="all">All Stock</option>
+          <option value="low">Low Stock</option>
+          <option value="out">Out of Stock</option>
         </select>
       </div>
 
-      {toast && <div className={`toast toast-${toast.type}`}>{toast.message}</div>}
+      {/* Toast Feedback */}
+      {toast && (
+        <div
+          className={`${styles.toast} ${
+            toast.type === 'error' ? styles.toastError : styles.toastSuccess
+          }`}
+        >
+          <span>{toast.message}</span>
+        </div>
+      )}
 
+      {/* Product Table */}
       {loading ? (
-        <div className={styles.list}>
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className={styles.skeleton} />
-          ))}
+        <div className={styles.emptyBox}>
+          <p className={styles.emptyTitle}>Loading catalog...</p>
         </div>
       ) : filtered.length === 0 ? (
-        <div className={styles.empty}>
+        <div className={styles.emptyBox}>
           <p className={styles.emptyTitle}>
-            {search
-              ? 'No matches'
-              : status === 'archived'
+            {search || categoryFilter !== 'all' || stockFilter !== 'all'
+              ? 'No matching products found'
+              : statusFilter === 'archived'
                 ? 'No archived products'
-                : 'No products yet'}
+                : 'No products in catalog yet'}
           </p>
           <p className={styles.emptyHint}>
-            {search
-              ? 'Try a different search term or clear filters.'
-              : 'Add your first product to start selling.'}
+            {search || categoryFilter !== 'all' || stockFilter !== 'all'
+              ? 'Try clearing your search or filters.'
+              : 'Create your first apparel item to start selling.'}
           </p>
-          {!search && status !== 'archived' && (
-            <Link
-              href="/admin/products/new"
-              className="btn btn-primary btn-sm"
-              style={{ width: 'auto' }}
-            >
-              + Add Product
+          {statusFilter !== 'archived' && (
+            <Link href="/admin/products/new" className={styles.btnPrimary}>
+              <Plus size={14} />
+              Add Product
             </Link>
           )}
         </div>
       ) : (
-        <div className={styles.list}>
-          {filtered.map((product) => {
-            const isOpen = expanded.has(product.id);
-            const stock = totalStock(product.inventory);
-            const firstImage =
-              product.images && product.images.length > 0
-                ? product.images[0]
-                : null;
-            const archived = product.archived_at !== null;
-            return (
-              <div
-                key={product.id}
-                className={`${styles.row} ${archived ? styles.rowArchived : ''}`}
-              >
-                {/* Thumb */}
-                <div className={styles.thumb}>
-                  {firstImage ? (
-                    <Image
-                      src={getPublicUrl(firstImage)}
-                      alt={product.name}
-                      fill
-                      sizes="64px"
-                      style={{ objectFit: 'cover' }}
-                    />
-                  ) : (
-                    <div className={styles.thumbPlaceholder}>NO IMG</div>
-                  )}
-                </div>
+        <div className={styles.tableCard}>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Color &amp; Group</th>
+                  <th>Price</th>
+                  <th>Inventory</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((product) => {
+                  const isArchived = product.archived_at !== null;
+                  const firstImg =
+                    product.images && product.images.length > 0 ? product.images[0] : null;
+                  const primaryHex = normalizeHexColor(product.color_hex);
+                  const secondaryHex = normalizeHexColor(product.color_secondary_hex);
 
-                {/* Identity */}
-                <div className={styles.identity}>
-                  <Link
-                    href={`/admin/products/${product.id}/edit`}
-                    className={styles.name}
-                  >
-                    {product.name}
-                  </Link>
-                  <div className={styles.metaLine}>
-                    <span className={styles.slug}>/{product.slug}</span>
-                    {product.category && (
-                      <span className={styles.category}>
-                        {product.category}
-                        {product.variety ? ` · ${product.variety}` : ''}
-                      </span>
-                    )}
-                    {product.is_cart_upsell && (
-                      <span className={styles.category}>Upsell</span>
-                    )}
-                  </div>
-                </div>
+                  const hasSale =
+                    typeof product.sale_price_paise === 'number' &&
+                    product.sale_price_paise > 0 &&
+                    product.sale_price_paise < product.price_paise;
+                  const sellingPaise = hasSale
+                    ? product.sale_price_paise!
+                    : product.price_paise;
+                  const comparePaise = hasSale ? product.price_paise : null;
 
-                {/* Price */}
-                <div className={styles.priceBlock}>
-                  {product.sale_price_paise ? (
-                    <>
-                      <span className={styles.priceLive}>
-                        {formatPrice(product.sale_price_paise)}
-                      </span>
-                      <span className={styles.priceStrike}>
-                        {formatPrice(product.price_paise)}
-                      </span>
-                      <span className={styles.priceSaleHint}>On sale</span>
-                    </>
-                  ) : (
-                    <span className={styles.priceLive}>
-                      {formatPrice(product.price_paise)}
-                    </span>
-                  )}
-                </div>
+                  const totalUnits = getTotalUnits(product.inventory);
 
-                {/* Stock chip */}
-                <span className={`${styles.stockChip} ${stockClass(stock)}`}>
-                  <span className={styles.stockDot} />
-                  {stock} in stock
-                </span>
-
-                {/* Status pill */}
-                <span
-                  className={`${styles.statusPill} ${
-                    archived
-                      ? styles.statusArchived
-                      : product.is_active
-                        ? styles.statusActive
-                        : styles.statusInactive
-                  }`}
-                >
-                  {archived ? 'Archived' : product.is_active ? 'Live' : 'Inactive'}
-                </span>
-
-                {/* Actions */}
-                <div className={styles.actions}>
-                  {archived ? (
-                    <button
-                      type="button"
-                      onClick={() => restoreProduct(product)}
-                      className={styles.iconBtn}
+                  return (
+                    <tr
+                      key={product.id}
+                      className={isArchived ? styles.rowArchived : undefined}
                     >
-                      Restore
-                    </button>
-                  ) : (
-                    <>
-                      <label
-                        className={styles.toggle}
-                        title={product.is_active ? 'Deactivate' : 'Activate'}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={product.is_active}
-                          onChange={() =>
-                            toggleActive(product.id, product.is_active)
-                          }
-                          aria-label={`Toggle active for ${product.name}`}
-                        />
-                      </label>
-                      <Link
-                        href={`/admin/products/${product.id}/edit`}
-                        className={styles.iconBtn}
-                      >
-                        Edit
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setArchiving(product);
-                          setArchiveError('');
-                        }}
-                        className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                        aria-label={`Archive ${product.name}`}
-                      >
-                        Archive
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className={`${styles.expandBtn} ${
-                      isOpen ? styles.expandBtnOpen : ''
-                    }`}
-                    onClick={() => toggleExpand(product.id)}
-                    aria-expanded={isOpen}
-                    aria-label={
-                      isOpen ? 'Collapse stock detail' : 'Expand stock detail'
-                    }
-                  >
-                    ⌄
-                  </button>
-                </div>
-
-                {/* Expanded stock grid */}
-                {isOpen && (
-                  <div className={styles.expand}>
-                    {(product.inventory ?? []).length === 0 ? (
-                      <p className="text-xs text-muted">
-                        No size inventory rows. Add sizes in the edit screen.
-                      </p>
-                    ) : (
-                      (product.inventory ?? []).map((inv) => (
-                        <div key={inv.size} className={styles.sizeCell}>
-                          <span className={styles.sizeLabel}>{inv.size}</span>
-                          <div className={styles.stepper}>
-                            <button
-                              type="button"
-                              className={styles.stepperBtn}
-                              onClick={() =>
-                                updateStock(product.id, inv.size, inv.stock - 1)
-                              }
-                              aria-label={`Decrease ${inv.size} stock`}
-                              disabled={inv.stock === 0}
-                            >
-                              −
-                            </button>
-                            <span
-                              className={`${styles.stepperVal} ${
-                                inv.stock === 0 ? styles.stepperValZero : ''
-                              }`}
-                            >
-                              {inv.stock}
-                            </span>
-                            <button
-                              type="button"
-                              className={styles.stepperBtn}
-                              onClick={() =>
-                                updateStock(product.id, inv.size, inv.stock + 1)
-                              }
-                              aria-label={`Increase ${inv.size} stock`}
-                            >
-                              +
-                            </button>
+                      {/* Product Thumbnail + Name + Category */}
+                      <td>
+                        <div className={styles.productCell}>
+                          <div className={styles.thumb}>
+                            {firstImg ? (
+                              <img
+                                src={getPublicUrl(firstImg)}
+                                alt={product.name}
+                                className={styles.thumbImg}
+                                loading="lazy"
+                              />
+                            ) : (
+                              <ImageIcon size={18} />
+                            )}
                           </div>
-                          <label
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 4,
-                              marginLeft: 8,
-                              fontSize: '0.6875rem',
-                              color: inv.low_stock_alert ? '#f59e0b' : 'var(--text-muted)',
-                              cursor: 'pointer',
-                            }}
-                            title="Flag low stock urgency on product page"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={Boolean(inv.low_stock_alert)}
-                              onChange={() =>
-                                toggleLowStockAlert(
-                                  product.id,
-                                  inv.size,
-                                  Boolean(inv.low_stock_alert),
-                                )
-                              }
-                            />
-                            Low alert
-                          </label>
+                          <div className={styles.productMeta}>
+                            <Link
+                              href={`/admin/products/${product.id}/edit`}
+                              className={styles.productTitle}
+                            >
+                              {product.name}
+                            </Link>
+                            <div className={styles.productSub}>
+                              {resolveCategoryLabel(product.category)}
+                              {product.variety ? ` · ${product.variety}` : ''}
+                            </div>
+                          </div>
                         </div>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                      </td>
+
+                      {/* Color & Style Group */}
+                      <td>
+                        <div className={styles.colorCell}>
+                          {primaryHex || product.color_name ? (
+                            <div className={styles.swatchRow}>
+                              <span
+                                className={styles.swatchDot}
+                                style={{
+                                  background: primaryHex
+                                    ? getSwatchBackground(primaryHex, secondaryHex)
+                                    : '#e2e8f0',
+                                }}
+                              />
+                              <span className={styles.colorName}>
+                                {product.color_name || primaryHex}
+                              </span>
+                            </div>
+                          ) : (
+                            <span style={{ color: '#94a3b8', fontSize: '0.74rem' }}>—</span>
+                          )}
+                          {product.style_group && (
+                            <span className={styles.styleGroupPill}>
+                              {product.style_group}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Price */}
+                      <td className={styles.priceCell}>
+                        <span className={styles.priceMain}>
+                          {formatPriceRs(sellingPaise)}
+                        </span>
+                        {comparePaise && (
+                          <span className={styles.priceCompare}>
+                            {formatPriceRs(comparePaise)}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Inventory */}
+                      <td className={styles.inventoryCell}>
+                        <div className={styles.inventoryTotal}>
+                          {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
+                        </div>
+                        {product.inventory.length > 0 && (
+                          <div className={styles.sizePillRow}>
+                            {product.inventory.map((row) => {
+                              const chipClass =
+                                row.stock === 0
+                                  ? styles.sizeChipOut
+                                  : row.stock <= LOW_STOCK_THRESHOLD || row.low_stock_alert
+                                    ? styles.sizeChipLow
+                                    : styles.sizeChipOk;
+                              return (
+                                <span
+                                  key={row.size}
+                                  className={`${styles.sizeChip} ${chipClass}`}
+                                >
+                                  {row.size}:{row.stock}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Status */}
+                      <td>
+                        {isArchived ? (
+                          <span className={`${styles.statusToggleBtn} ${styles.statusArchived}`}>
+                            Archived
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => toggleActive(product)}
+                            title={product.is_active ? 'Click to set Draft' : 'Click to set Active'}
+                            className={`${styles.statusToggleBtn} ${
+                              product.is_active ? styles.statusActive : styles.statusDraft
+                            }`}
+                          >
+                            {product.is_active ? 'Active' : 'Draft'}
+                          </button>
+                        )}
+                      </td>
+
+                      {/* Actions */}
+                      <td className={styles.actionsCell}>
+                        <div className={styles.actionsRow}>
+                          {isArchived ? (
+                            <button
+                              type="button"
+                              onClick={() => restoreProduct(product)}
+                              className={styles.btnSecondary}
+                            >
+                              <ArchiveRestore size={13} />
+                              Restore
+                            </button>
+                          ) : (
+                            <>
+                              <Link
+                                href={`/admin/products/${product.id}/edit`}
+                                className={styles.btnSecondary}
+                                title="Edit product"
+                              >
+                                <Pencil size={13} />
+                                Edit
+                              </Link>
+                              <Link
+                                href={`/admin/products/new?cloneFrom=${product.id}`}
+                                className={styles.btnSecondary}
+                                title="Create linked colorway from this model"
+                              >
+                                <Palette size={13} />
+                                + Colorway
+                              </Link>
+                              <a
+                                href={`/product/${product.slug}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={styles.btnSecondary}
+                                title="View live product page"
+                                aria-label={`View ${product.name} live`}
+                              >
+                                <ExternalLink size={13} />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError('');
+                                  setDeletingProduct(product);
+                                }}
+                                className={styles.btnDangerOutline}
+                                title="Archive / Delete product"
+                                aria-label={`Delete ${product.name}`}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {archiving && (
+      {/* Delete / Archive Confirmation Modal */}
+      {deletingProduct && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="product-archive-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !archivePending) {
-              setArchiving(null);
-            }
-          }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.72)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 'var(--space-5)',
-            zIndex: 100,
-          }}
+          className={styles.modalBackdrop}
+          onClick={() => !deletePending && setDeletingProduct(null)}
         >
-          <div
-            style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border-color)',
-              borderRadius: 'var(--radius-md)',
-              padding: 'var(--space-6)',
-              maxWidth: 460,
-              width: '100%',
-              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.45)',
-            }}
-          >
-            <h2
-              id="product-archive-title"
-              style={{
-                fontSize: '1.0625rem',
-                fontWeight: 600,
-                marginBottom: 'var(--space-3)',
-              }}
-            >
-              Archive “{archiving.name}”?
-            </h2>
-            <p
-              className="text-sm text-muted"
-              style={{ lineHeight: 1.55, marginBottom: 'var(--space-3)' }}
-            >
-              This hides the product from the storefront and cart, and marks it
-              inactive. Historical orders, invoices and order detail pages keep
-              their reference intact.
+          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+            <h3 className={styles.modalTitle}>Archive Product?</h3>
+            <p className={styles.modalDesc}>
+              Are you sure you want to remove <strong>{deletingProduct.name}</strong> from your
+              live catalog? It will be hidden immediately from customers while preserving past
+              order history (and can be restored from the Archived tab anytime).
             </p>
-            <p
-              className="text-sm text-muted"
-              style={{ lineHeight: 1.55, marginBottom: 'var(--space-5)' }}
-            >
-              Archiving is reversible — use the “Archived” filter and click
-              Restore to bring the product back.
-            </p>
-            {archiveError && (
-              <p
-                className="input-error-text"
-                style={{ marginBottom: 'var(--space-3)' }}
-              >
-                {archiveError}
-              </p>
-            )}
-            <div
-              style={{
-                display: 'flex',
-                gap: 'var(--space-3)',
-                justifyContent: 'flex-end',
-              }}
-            >
+            {deleteError && <div className={styles.modalError}>{deleteError}</div>}
+            <div className={styles.modalActions}>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setArchiving(null)}
-                disabled={archivePending}
-                style={{ width: 'auto' }}
+                disabled={deletePending}
+                onClick={() => setDeletingProduct(null)}
+                className={styles.btnSecondary}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className={`btn btn-primary btn-sm ${
-                  archivePending ? 'btn-loading' : ''
-                }`}
-                onClick={confirmArchive}
-                disabled={archivePending}
-                style={{
-                  width: 'auto',
-                  background: 'var(--error)',
-                  borderColor: 'var(--error)',
-                }}
+                disabled={deletePending}
+                onClick={confirmArchiveDelete}
+                className={styles.btnDangerSolid}
               >
-                {archivePending ? 'ARCHIVING…' : 'ARCHIVE PRODUCT'}
+                {deletePending ? 'Archiving...' : 'Archive Product'}
               </button>
             </div>
           </div>

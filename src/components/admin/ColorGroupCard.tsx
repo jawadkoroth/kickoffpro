@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { Sparkles } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { getPublicUrl } from '@/lib/media';
 import { extractProductColors } from '@/lib/catalog/extractProductColors';
@@ -9,6 +10,7 @@ import {
   normalizeHexColor,
   normalizeStyleGroup,
 } from '@/lib/catalog/colorSwatches';
+import styles from './productEditor.module.css';
 
 interface ColorGroupCardProps {
   category: string;
@@ -58,7 +60,6 @@ export default function ColorGroupCard({
         const { data } = await query;
         if (cancelled || !data) return;
 
-        // Prioritize exact variety matches first, then other groups in same category
         const exact: string[] = [];
         const rest: string[] = [];
         const normVar = variety.trim().toLowerCase();
@@ -105,7 +106,7 @@ export default function ColorGroupCard({
         });
         setDetectNote(
           res.secondaryHex
-            ? `Detected two-tone: ${res.primaryHex} & ${res.secondaryHex}`
+            ? `Detected two-tone: ${res.primaryHex} / ${res.secondaryHex}`
             : `Detected primary: ${res.primaryHex}`,
         );
       }
@@ -117,51 +118,33 @@ export default function ColorGroupCard({
   }
 
   return (
-    <div className="card" style={{ marginBottom: 'var(--space-4)' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
-          marginBottom: 'var(--space-3)',
-        }}
-      >
+    <section className={styles.card}>
+      <div className={styles.cardHeader}>
         <div>
-          <label className="input-label" style={{ margin: 0 }}>
-            Color &amp; Model Grouping
-          </label>
-          <p className="text-xs text-muted" style={{ margin: '2px 0 0 0' }}>
-            Link different colorways of the exact same model (e.g. Classic Ringer Tee) using one Style Group key.
+          <h2 className={styles.cardTitle}>Color &amp; Model Grouping</h2>
+          <p className={styles.cardDesc}>
+            Link different colorways of the same model using one Style Group key.
           </p>
         </div>
 
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
+          className={styles.btnSecondary}
           onClick={handleAutoDetect}
           disabled={detecting || !primaryImagePath}
-          style={{ width: 'auto', fontSize: '0.75rem' }}
         >
-          {detecting ? 'Detecting...' : '✦ Auto-detect from primary image'}
+          <Sparkles size={13} />
+          {detecting ? 'Detecting...' : 'Auto-detect color'}
         </button>
       </div>
 
-      {detectNote && (
-        <p className="text-xs" style={{ marginBottom: 'var(--space-3)', color: 'var(--brand-blue)' }}>
-          {detectNote}
-        </p>
-      )}
+      <div className={styles.fieldStack}>
+        {detectNote && <p className={styles.detectNote}>{detectNote}</p>}
 
-      {/* Style Group + Color Name */}
-      <div className="input-row" style={{ marginBottom: 'var(--space-3)' }}>
-        <div className="input-group">
-          <label className="input-label" style={{ fontSize: '0.7rem' }}>
-            Model / Style Group
-          </label>
+        <div>
+          <label className={styles.label}>Model / Style Group</label>
           <input
-            className="input-field"
+            className={styles.input}
             list="style-group-suggestions"
             value={styleGroup}
             onChange={(e) => onChange({ styleGroup: e.target.value })}
@@ -179,202 +162,132 @@ export default function ColorGroupCard({
           </datalist>
         </div>
 
-        <div className="input-group">
-          <label className="input-label" style={{ fontSize: '0.7rem' }}>
-            Color Name
-          </label>
+        {suggestions.length > 0 && (
+          <div className={styles.chipRow}>
+            <span className={styles.labelHint}>Existing models:</span>
+            {suggestions.map((g) => {
+              const active = normalizeStyleGroup(styleGroup) === g;
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => onChange({ styleGroup: g })}
+                  className={`${styles.chipBtn} ${active ? styles.chipBtnActive : ''}`}
+                >
+                  {g}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div>
+          <label className={styles.label}>Color Name</label>
           <input
-            className="input-field"
+            className={styles.input}
             value={colorName}
             onChange={(e) => onChange({ colorName: e.target.value })}
             placeholder="e.g. Off-White & Navy"
           />
         </div>
-      </div>
 
-      {/* Existing style_group quick-pick chips */}
-      {suggestions.length > 0 && (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 'var(--space-3)' }}>
-          <span className="text-xs text-muted">Existing models:</span>
-          {suggestions.map((g) => {
-            const active = normalizeStyleGroup(styleGroup) === g;
-            return (
+        <div className={styles.swatchPanel}>
+          <div className={styles.swatchPreviewRow}>
+            <span
+              aria-label="Swatch preview"
+              className={styles.swatchDot}
+              style={{
+                background: colorHex.trim()
+                  ? getSwatchBackground(cleanPrimary, cleanSecondary)
+                  : '#f1f5f9',
+              }}
+            />
+            <div>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0f172a' }}>
+                {colorName.trim() || 'Swatch Preview'}
+              </div>
+              <div className={styles.inputMono} style={{ fontSize: '0.71rem', color: '#64748b' }}>
+                {colorHex.trim()
+                  ? cleanSecondary
+                    ? `${cleanPrimary} / ${cleanSecondary}`
+                    : cleanPrimary
+                  : 'Not set'}
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.colorControlsRow}>
+            <div className={styles.colorPickerPair}>
+              <span className={styles.labelHint}>Primary</span>
+              <input
+                type="color"
+                aria-label="Primary swatch color"
+                className={styles.colorInputSwatch}
+                value={cleanPrimary}
+                onChange={(e) => {
+                  onManualColorEdit?.();
+                  onChange({ colorHex: e.target.value.toUpperCase() });
+                }}
+              />
+              <input
+                className={styles.colorHexInput}
+                value={colorHex}
+                onChange={(e) => {
+                  onManualColorEdit?.();
+                  onChange({ colorHex: e.target.value.toUpperCase() });
+                }}
+                placeholder="#F4F1EA"
+              />
+            </div>
+
+            {hasSecondary ? (
+              <div className={styles.colorPickerPair}>
+                <span className={styles.labelHint}>Secondary</span>
+                <input
+                  type="color"
+                  aria-label="Secondary swatch color"
+                  className={styles.colorInputSwatch}
+                  value={cleanSecondary ?? '#1E293B'}
+                  onChange={(e) => {
+                    onManualColorEdit?.();
+                    onChange({ colorSecondaryHex: e.target.value.toUpperCase() });
+                  }}
+                />
+                <input
+                  className={styles.colorHexInput}
+                  value={colorSecondaryHex}
+                  onChange={(e) => {
+                    onManualColorEdit?.();
+                    onChange({ colorSecondaryHex: e.target.value.toUpperCase() });
+                  }}
+                  placeholder="#1E293B"
+                />
+                <button
+                  type="button"
+                  className={styles.btnGhostDanger}
+                  onClick={() => {
+                    onManualColorEdit?.();
+                    onChange({ colorSecondaryHex: '' });
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+            ) : (
               <button
-                key={g}
                 type="button"
-                onClick={() => onChange({ styleGroup: g })}
-                style={{
-                  fontSize: '0.7rem',
-                  fontWeight: active ? 700 : 500,
-                  padding: '3px 10px',
-                  borderRadius: 999,
-                  border: active ? '1px solid var(--brand-blue)' : '1px solid var(--border-color)',
-                  background: active ? 'rgba(47, 169, 245, 0.14)' : 'var(--bg-input)',
-                  color: active ? 'var(--brand-blue)' : 'var(--text-secondary)',
-                  cursor: 'pointer',
+                className={styles.chipBtn}
+                onClick={() => {
+                  onManualColorEdit?.();
+                  onChange({ colorSecondaryHex: '#1E293B' });
                 }}
               >
-                {g}
+                + Two-Tone / Gradient
               </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Color Pickers + Two-Tone Toggle + Live Swatch Preview */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 'var(--space-4)',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          padding: '12px 14px',
-          borderRadius: 'var(--radius-sm)',
-          background: 'var(--bg-input)',
-          border: '1px solid var(--border-color)',
-        }}
-      >
-        {/* Live Swatch Preview */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span
-            aria-label="Swatch preview"
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: '50%',
-              display: 'inline-block',
-              background: colorHex.trim()
-                ? getSwatchBackground(cleanPrimary, cleanSecondary)
-                : 'transparent',
-              border: '2px solid rgba(148,163,184,0.45)',
-              boxShadow: 'inset 0 0 0 2px rgba(255,255,255,0.65)',
-              flexShrink: 0,
-            }}
-          />
-          <div>
-            <div style={{ fontSize: '0.75rem', fontWeight: 700 }}>
-              {colorName.trim() || 'Swatch Preview'}
-            </div>
-            <div className="text-xs text-muted" style={{ fontFamily: 'monospace' }}>
-              {colorHex.trim()
-                ? cleanSecondary
-                  ? `${cleanPrimary} / ${cleanSecondary}`
-                  : cleanPrimary
-                : 'Not set'}
-            </div>
+            )}
           </div>
         </div>
-
-        {/* Primary Color Input */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label className="text-xs text-muted" style={{ fontWeight: 600 }}>
-            Primary:
-          </label>
-          <input
-            type="color"
-            aria-label="Primary swatch color"
-            value={cleanPrimary}
-            onChange={(e) => {
-              onManualColorEdit?.();
-              onChange({ colorHex: e.target.value.toUpperCase() });
-            }}
-            style={{
-              width: 34,
-              height: 34,
-              padding: 0,
-              border: '1px solid var(--border-color)',
-              borderRadius: 6,
-              background: 'none',
-              cursor: 'pointer',
-            }}
-          />
-          <input
-            className="input-field"
-            value={colorHex}
-            onChange={(e) => {
-              onManualColorEdit?.();
-              onChange({ colorHex: e.target.value.toUpperCase() });
-            }}
-            placeholder="#F4F1EA"
-            style={{ width: 96, padding: '6px 8px', fontSize: '0.75rem', fontFamily: 'monospace' }}
-          />
-        </div>
-
-        {/* Secondary Color (Optional Two-Tone / Gradient) */}
-        {hasSecondary ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <label className="text-xs text-muted" style={{ fontWeight: 600 }}>
-              Secondary:
-            </label>
-            <input
-              type="color"
-              aria-label="Secondary swatch color"
-              value={cleanSecondary ?? '#1E293B'}
-              onChange={(e) => {
-                onManualColorEdit?.();
-                onChange({ colorSecondaryHex: e.target.value.toUpperCase() });
-              }}
-              style={{
-                width: 34,
-                height: 34,
-                padding: 0,
-                border: '1px solid var(--border-color)',
-                borderRadius: 6,
-                background: 'none',
-                cursor: 'pointer',
-              }}
-            />
-            <input
-              className="input-field"
-              value={colorSecondaryHex}
-              onChange={(e) => {
-                onManualColorEdit?.();
-                onChange({ colorSecondaryHex: e.target.value.toUpperCase() });
-              }}
-              placeholder="#1E293B"
-              style={{ width: 96, padding: '6px 8px', fontSize: '0.75rem', fontFamily: 'monospace' }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                onManualColorEdit?.();
-                onChange({ colorSecondaryHex: '' });
-              }}
-              style={{
-                fontSize: '0.7rem',
-                padding: '4px 8px',
-                borderRadius: 4,
-                border: '1px solid var(--border-color)',
-                background: 'transparent',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-              }}
-            >
-              Clear 2nd
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              onManualColorEdit?.();
-              onChange({ colorSecondaryHex: '#1E293B' });
-            }}
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              padding: '6px 10px',
-              borderRadius: 6,
-              border: '1px dashed var(--border-color)',
-              background: 'transparent',
-              color: 'var(--text-secondary)',
-              cursor: 'pointer',
-            }}
-          >
-            + Two-Tone / Gradient
-          </button>
-        )}
       </div>
-    </div>
+    </section>
   );
 }

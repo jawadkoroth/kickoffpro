@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { Plus, Trash2, Upload } from 'lucide-react';
 import { getPublicUrl, deleteFile } from '@/lib/media';
+import styles from './productEditor.module.css';
 
 interface ProductVideoManagerProps {
   value: string[];
@@ -103,8 +105,8 @@ export default function ProductVideoManager({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div className={styles.fieldStack}>
+      <div className={styles.chipRow}>
         <input
           ref={inputRef}
           type="file"
@@ -114,20 +116,20 @@ export default function ProductVideoManager({
         />
         <button
           type="button"
-          className={`btn btn-secondary btn-sm${uploading ? ' btn-loading' : ''}`}
+          className={styles.btnSecondary}
           disabled={uploading || !canAddMore}
           onClick={() => inputRef.current?.click()}
-          style={{ width: 'auto' }}
         >
-          {uploading ? 'Uploading Video...' : '+ Upload MP4 / WebM'}
+          <Upload size={13} />
+          {uploading ? 'Uploading Video...' : 'Upload MP4 / WebM'}
         </button>
-        <span className="text-xs text-muted">Max 35 MB · Up to {maxVideos} clips</span>
+        <span className={styles.labelHint}>Max 35 MB · Up to {maxVideos} clips</span>
       </div>
 
       <div style={{ display: 'flex', gap: 8 }}>
         <input
           type="url"
-          className="input-field"
+          className={styles.input}
           placeholder="Or paste external MP4 / WebM URL (https://...)"
           value={urlInput}
           onChange={(e) => setUrlInput(e.target.value)}
@@ -135,54 +137,39 @@ export default function ProductVideoManager({
         />
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
-          style={{ width: 'auto', whiteSpace: 'nowrap' }}
+          className={styles.btnSecondary}
           disabled={!canAddMore || !urlInput.trim()}
           onClick={handleAddUrl}
         >
+          <Plus size={13} />
           Add URL
         </button>
       </div>
 
       {error && (
-        <p className="text-xs" style={{ color: 'var(--error, #dc2626)', margin: 0 }}>
-          {error}
-        </p>
+        <div className={`${styles.banner} ${styles.bannerError}`}>{error}</div>
       )}
 
       {value.length > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
+        <div className={styles.videoGrid}>
           {value.map((src, idx) => (
-            <div
-              key={`${src}-${idx}`}
-              style={{
-                border: '1px solid var(--border-color)',
-                borderRadius: 8,
-                padding: 8,
-                background: 'var(--bg-secondary)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
+            <div key={`${src}-${idx}`} className={styles.videoCard}>
               <video
                 src={getPublicUrl(src)}
                 controls
                 muted
                 playsInline
                 preload="metadata"
-                style={{ width: '100%', height: 120, objectFit: 'cover', borderRadius: 6, background: '#000' }}
+                className={styles.videoEl}
               />
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="text-xs text-muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  Clip #{idx + 1}
-                </span>
+              <div className={styles.highlightRowTop}>
+                <span className={styles.labelHint}>Clip #{idx + 1}</span>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ width: 'auto', color: 'var(--error)', padding: '2px 6px' }}
+                  className={styles.btnGhostDanger}
                   onClick={() => handleRemove(idx)}
                 >
+                  <Trash2 size={12} />
                   Remove
                 </button>
               </div>

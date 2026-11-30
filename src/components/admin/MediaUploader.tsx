@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback, type DragEvent, type ChangeEvent } from 'react';
+import { ChevronLeft, ChevronRight, ImagePlus, X } from 'lucide-react';
 import { uploadFile, deleteFile, getPublicUrl } from '@/lib/media';
 import styles from './MediaUploader.module.css';
 
@@ -270,9 +271,9 @@ export default function MediaUploader({
                   className={styles.actionBtn}
                   onClick={() => handleMoveUp(idx)}
                   disabled={idx === 0}
-                  title="Move up"
+                  title="Move left"
                 >
-                  ◀
+                  <ChevronLeft size={14} />
                 </button>
                 <button
                   type="button"
@@ -280,16 +281,16 @@ export default function MediaUploader({
                   onClick={() => handleRemove(idx)}
                   title="Remove"
                 >
-                  ✕
+                  <X size={14} />
                 </button>
                 <button
                   type="button"
                   className={styles.actionBtn}
                   onClick={() => handleMoveDown(idx)}
                   disabled={idx === value.length - 1}
-                  title="Move down"
+                  title="Move right"
                 >
-                  ▶
+                  <ChevronRight size={14} />
                 </button>
               </div>
             </div>
@@ -320,13 +321,15 @@ export default function MediaUploader({
         onDrop={handleDrop}
         onClick={() => !isMaxed && fileInputRef.current?.click()}
       >
-        <div className={styles.dropIcon}>📸</div>
+        <div className={styles.dropIconWrap}>
+          <ImagePlus size={18} />
+        </div>
         <p className={styles.dropText}>
           {isMaxed
             ? `Maximum ${maxFiles} images reached`
-            : 'Drag & drop images here or click to browse'}
+            : 'Drag & drop product images here or click to upload'}
         </p>
-        <p className={styles.dropHint}>JPG, PNG, WebP · Max 4MB each</p>
+        <p className={styles.dropHint}>JPG, PNG, WebP · Max 4 MB each</p>
         <input
           ref={fileInputRef}
           type="file"

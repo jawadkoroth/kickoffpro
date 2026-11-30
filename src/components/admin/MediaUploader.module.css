@@ -1,103 +1,98 @@
 .uploader {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 12px;
 }
 
-/* ------------------------------------------------------------------ */
-/* Drop zone                                                           */
-/* ------------------------------------------------------------------ */
-
 .dropZone {
-  border: 2px dashed var(--subtle-border-strong);
-  border-radius: 10px;
-  padding: var(--space-6) var(--space-4);
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 20px 16px;
   text-align: center;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease;
-  background: var(--surface-tint);
+  transition: border-color 150ms ease, background-color 150ms ease;
+  background: #f8fafc;
 }
 
 .dropZone:hover {
-  border-color: rgba(201, 168, 106, 0.4);
-  background: rgba(201, 168, 106, 0.04);
+  border-color: #0f172a;
+  background: #f1f5f9;
 }
 
 .dropZoneActive {
-  border-color: var(--gold, #C9A86A);
-  background: rgba(201, 168, 106, 0.08);
+  border-color: #0f172a;
+  background: #f1f5f9;
 }
 
 .dropZoneDisabled {
-  opacity: 0.5;
+  opacity: 0.55;
   pointer-events: none;
   cursor: not-allowed;
 }
 
-.dropIcon {
-  font-size: 2rem;
-  margin-bottom: var(--space-2);
-  opacity: 0.6;
+.dropIconWrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 8px;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
 }
 
 .dropText {
-  font-size: 0.875rem;
-  color: var(--text-muted, #9A9A9A);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #0f172a;
   margin: 0;
 }
 
 .dropHint {
-  font-size: 0.75rem;
-  color: var(--text-muted, #9A9A9A);
-  opacity: 0.6;
-  margin: var(--space-1) 0 0;
+  font-size: 0.72rem;
+  color: #64748b;
+  margin: 4px 0 0;
 }
 
 .fileInput {
   display: none;
 }
 
-/* ------------------------------------------------------------------ */
-/* Image grid                                                          */
-/* ------------------------------------------------------------------ */
-
 .imageGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
 }
-
-/* ------------------------------------------------------------------ */
-/* Image card                                                          */
-/* ------------------------------------------------------------------ */
 
 .imageCard {
   position: relative;
   border-radius: 8px;
   overflow: hidden;
-  border: 1px solid var(--subtle-border);
-  background: var(--surface-tint);
-  transition: border-color 0.2s ease;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  transition: border-color 150ms ease;
 }
 
 .imageCard:hover {
-  border-color: var(--subtle-border-strong);
+  border-color: #94a3b8;
 }
 
 .imageCard:first-child {
-  border-color: rgba(201, 168, 106, 0.35);
+  border-color: #0f172a;
 }
 
 .imageCard:first-child::after {
-  content: 'COVER';
+  content: 'PRIMARY';
   position: absolute;
   top: 6px;
   left: 6px;
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #0B0B0B;
-  background: var(--gold, #C9A86A);
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  background: #0f172a;
   padding: 2px 6px;
   border-radius: 4px;
   z-index: 2;
@@ -105,15 +100,11 @@
 
 .imagePreview {
   width: 100%;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 5;
   object-fit: cover;
   display: block;
-  background: #0F0F11;
+  background: #f1f5f9;
 }
-
-/* ------------------------------------------------------------------ */
-/* Uploading overlay                                                   */
-/* ------------------------------------------------------------------ */
 
 .uploadingOverlay {
   position: absolute;
@@ -121,15 +112,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(11, 11, 11, 0.75);
+  background: rgba(255, 255, 255, 0.78);
   z-index: 3;
 }
 
 .spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--subtle-border-strong);
-  border-top-color: var(--gold, #C9A86A);
+  width: 22px;
+  height: 22px;
+  border: 2px solid #cbd5e1;
+  border-top-color: #0f172a;
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
@@ -140,55 +131,49 @@
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Card actions                                                        */
-/* ------------------------------------------------------------------ */
-
 .cardActions {
   display: flex;
   gap: 2px;
   padding: 4px;
-  background: rgba(11, 11, 11, 0.85);
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
 }
 
 .actionBtn {
   flex: 1;
-  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
   border: none;
-  color: var(--text-muted, #9A9A9A);
+  color: #475569;
   cursor: pointer;
-  font-size: 0.75rem;
-  padding: 4px 2px;
+  padding: 5px 2px;
   border-radius: 4px;
-  transition: color 0.15s ease, background 0.15s ease;
-  line-height: 1;
+  transition: color 150ms ease, background-color 150ms ease;
 }
 
-.actionBtn:hover {
-  color: var(--text-primary);
-  background: var(--hover-wash-strong);
+.actionBtn:hover:not(:disabled) {
+  color: #0f172a;
+  background: #e2e8f0;
 }
 
-.actionBtnRemove:hover {
-  color: var(--error, #E53935);
-  background: rgba(229, 57, 53, 0.12);
+.actionBtnRemove:hover:not(:disabled) {
+  color: #b91c1c;
+  background: #fee2e2;
 }
 
 .actionBtn:disabled {
-  opacity: 0.3;
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
-/* ------------------------------------------------------------------ */
-/* Error                                                               */
-/* ------------------------------------------------------------------ */
-
 .error {
-  font-size: 0.8rem;
-  color: var(--error, #E53935);
+  font-size: 0.75rem;
+  color: #b91c1c;
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  background: rgba(229, 57, 53, 0.1);
-  border: 1px solid rgba(229, 57, 53, 0.25);
+  padding: 8px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
   border-radius: 6px;
 }
