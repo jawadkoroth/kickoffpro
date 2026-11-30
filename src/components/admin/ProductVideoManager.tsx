@@ -17,6 +17,7 @@ export default function ProductVideoManager({
   maxVideos = 3,
 }: ProductVideoManagerProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const videoRefs = useRef<Record<number, HTMLVideoElement | null>>({});
   const [urlInput, setUrlInput] = useState('');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -155,11 +156,21 @@ export default function ProductVideoManager({
           {value.map((src, idx) => (
             <div key={`${src}-${idx}`} className={styles.videoCard}>
               <video
+                ref={(el) => {
+                  videoRefs.current[idx] = el;
+                }}
                 src={getPublicUrl(src)}
                 controls
                 muted
                 playsInline
                 preload="metadata"
+                onPlay={() => {
+                  for (const [k, el] of Object.entries(videoRefs.current)) {
+                    if (Number(k) !== idx && el && !el.paused) {
+                      el.pause();
+                    }
+                  }
+                }}
                 className={styles.videoEl}
               />
               <div className={styles.highlightRowTop}>

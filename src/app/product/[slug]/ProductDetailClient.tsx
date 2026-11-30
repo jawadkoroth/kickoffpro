@@ -192,17 +192,35 @@ export default function ProductDetailClient({
   // Embla Carousel
   const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true, dragFree: false });
   const [selectedSlide, setSelectedSlide] = useState(0);
+  const videoRefs = useRef<Record<number, HTMLVideoElement | null>>({});
+
+  const pauseOtherVideos = useCallback((activeIdx: number) => {
+    for (const [key, el] of Object.entries(videoRefs.current)) {
+      if (Number(key) !== activeIdx && el && !el.paused) {
+        el.pause();
+      }
+    }
+  }, []);
 
   const onSelect = useCallback(() => {
     if (!emblaApi) return;
-    setSelectedSlide(emblaApi.selectedScrollSnap());
-  }, [emblaApi]);
+    const nextIdx = emblaApi.selectedScrollSnap();
+    setSelectedSlide(nextIdx);
+    pauseOtherVideos(nextIdx);
+  }, [emblaApi, pauseOtherVideos]);
 
   useEffect(() => {
     if (!emblaApi) return;
     emblaApi.on('select', onSelect);
     onSelect();
+    return () => {
+      emblaApi.off('select', onSelect);
+    };
   }, [emblaApi, onSelect]);
+
+  useEffect(() => {
+    pauseOtherVideos(selectedSlide);
+  }, [selectedSlide, pauseOtherVideos]);
 
   const getStock = useCallback((size: string) => {
     return inventory.find(i => i.size === size)?.stock ?? 0;
@@ -353,6 +371,9 @@ export default function ProductDetailClient({
                 <div key={`${slide.type}-${idx}`} className={styles.emblaSlide}>
                   {slide.type === 'video' ? (
                     <video
+                      ref={(el) => {
+                        videoRefs.current[idx] = el;
+                      }}
                       src={slide.url}
                       poster={slide.poster}
                       controls
@@ -360,6 +381,7 @@ export default function ProductDetailClient({
                       muted
                       loop
                       preload="none"
+                      onPlay={() => pauseOtherVideos(idx)}
                       style={{
                         width: '100%',
                         height: '100%',
