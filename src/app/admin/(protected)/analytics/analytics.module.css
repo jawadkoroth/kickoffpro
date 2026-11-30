@@ -3,7 +3,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   color: #0f172a;
   padding-bottom: 48px;
 }
@@ -18,15 +18,21 @@
   color: #64748b;
 }
 
-/* Header */
-.header {
+/* Header & Toolbar */
+.headerWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.headerTop {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid #e2e8f0;
+  gap: 14px;
 }
 
 .eyebrow {
@@ -52,11 +58,25 @@
   color: #64748b;
 }
 
-.controls {
+.headerActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.toolbarRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rangeHint {
+  font-size: 0.74rem;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
 }
 
 .segmented {
@@ -73,8 +93,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 6px 10px;
-  font-size: 0.74rem;
+  padding: 6px 11px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: #475569;
   background: transparent;
@@ -82,6 +102,10 @@
   border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.segmentBtn:hover:not(.segmentBtnActive) {
+  color: #0f172a;
 }
 
 .segmentBtnActive {
@@ -111,6 +135,7 @@
 .liveDot {
   width: 8px;
   height: 8px;
+  flex-shrink: 0;
   border-radius: 9999px;
   background: #22c55e;
   box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5);
@@ -120,6 +145,7 @@
 .pausedDot {
   width: 8px;
   height: 8px;
+  flex-shrink: 0;
   border-radius: 9999px;
   background: #94a3b8;
 }
@@ -175,7 +201,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 11px 16px;
   border-radius: 8px;
   border: 1px solid;
   font-size: 0.8rem;
@@ -194,7 +220,7 @@
   color: #065f46;
 }
 
-/* 5-Card Top KPI Strip */
+/* 5-Card Top KPI Strip — uniform row baselines */
 .kpiGrid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -203,13 +229,13 @@
   min-width: 0;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 920px) {
   .kpiGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 580px) {
   .kpiGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -219,10 +245,10 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  padding: 15px 16px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -234,11 +260,14 @@
 }
 
 .kpiLabel {
-  font-size: 0.7rem;
+  font-size: 0.675rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kpiValue {
@@ -247,13 +276,17 @@
   letter-spacing: -0.02em;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
+  line-height: 1.1;
+  align-self: center;
 }
 
 .kpiSub {
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   color: #64748b;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Cards */
@@ -261,8 +294,10 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
-  padding: 20px;
+  padding: 18px 20px;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .cardHeader {
@@ -282,7 +317,7 @@
 
 .cardTitle {
   margin: 0;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   color: #0f172a;
 }
@@ -293,7 +328,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 4-Stage Conversion Funnel */
+.cardBodyGrow {
+  flex: 1;
+}
+
+/* 4-Stage Conversion Funnel — equal height & baseline alignment */
 .funnelGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -316,9 +355,9 @@
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
+  padding: 13px 14px;
+  display: grid;
+  grid-template-rows: auto auto auto;
   gap: 8px;
   min-width: 0;
 }
@@ -327,13 +366,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .funnelStepLabel {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 700;
   color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .funnelRateBadge {
@@ -343,8 +385,17 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 4px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.funnelMid {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .funnelCount {
@@ -352,6 +403,13 @@
   font-weight: 800;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.funnelCaption {
+  font-size: 0.7rem;
+  color: #64748b;
+  white-space: nowrap;
 }
 
 .barTrack {
@@ -375,30 +433,23 @@
   border-radius: 9999px;
 }
 
-/* Main 2-Column Intelligence Grid */
-.mainGrid {
+/* Paired 2-Column Symmetrical Grid Rows */
+.pairedGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   width: 100%;
   min-width: 0;
-  align-items: start;
+  align-items: stretch;
 }
 
-@media (max-width: 900px) {
-  .mainGrid {
+@media (max-width: 860px) {
+  .pairedGrid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.columnStack {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
-}
-
-/* Ranked Lists (Locations / Traffic Sources / Pages / Products) */
+/* Ranked Lists */
 .listRows {
   display: flex;
   flex-direction: column;
@@ -416,7 +467,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .listPrimary {
@@ -454,7 +505,7 @@
 }
 
 .emptyState {
-  padding: 24px 12px;
+  padding: 22px 12px;
   text-align: center;
   font-size: 0.78rem;
   color: #64748b;
@@ -493,7 +544,14 @@
   color: #0f172a;
 }
 
-/* Device Proportion Bar */
+.productRowMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* Device Breakdown Strip */
 .deviceMultiBar {
   display: flex;
   width: 100%;
@@ -522,48 +580,61 @@
 .deviceLegend {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
+}
+
+@media (max-width: 520px) {
+  .deviceLegend {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .deviceItem {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 7px;
 }
 
-.deviceItemTop {
+.deviceItemLeft {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.74rem;
+  gap: 7px;
+  font-size: 0.78rem;
   font-weight: 600;
   color: #334155;
+}
+
+.deviceItemRight {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .deviceItemVal {
   font-size: 0.92rem;
   font-weight: 800;
   color: #0f172a;
-  font-variant-numeric: tabular-nums;
 }
 
-/* Real-Time Activity Stream */
+/* Real-Time Activity Stream (Full-width clean rows) */
 .streamList {
   display: flex;
   flex-direction: column;
-  max-height: 460px;
+  max-height: 440px;
   overflow-y: auto;
 }
 
 .streamRow {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: 118px minmax(140px, 1fr) minmax(160px, 1.4fr) auto;
+  align-items: center;
+  gap: 12px;
   padding: 10px 0;
   border-bottom: 1px solid #f1f5f9;
 }
@@ -573,28 +644,32 @@
   padding-bottom: 0;
 }
 
-.streamLeft {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+@media (max-width: 720px) {
+  .streamRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
 }
 
-.streamMeta {
-  display: flex;
-  flex-wrap: wrap;
+.streamLocation {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.74rem;
-  color: #475569;
+  font-size: 0.76rem;
+  color: #334155;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .actionBadge {
   display: inline-block;
-  padding: 2px 7px;
+  text-align: center;
+  padding: 3px 8px;
   font-size: 0.68rem;
   font-weight: 700;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 1px solid;
   white-space: nowrap;
 }
@@ -628,12 +703,5 @@
   color: #64748b;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.productRowMeta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
+  text-align: right;
 }

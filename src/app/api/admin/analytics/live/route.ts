@@ -7,7 +7,7 @@ import { extractProductSlug, normalizeGeoCountry } from '@/lib/analytics/botFilt
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type TimeframeKey = 'today' | '24h' | '7d';
+type TimeframeKey = '10m' | 'today' | '24h' | '7d';
 
 interface VisitorSessionRow {
   id: string;
@@ -102,6 +102,9 @@ function getIstDayStartIso(now: Date, daysAgo = 0): string {
 }
 
 function getRangeStartIso(range: TimeframeKey, now: Date): string {
+  if (range === '10m') {
+    return new Date(now.getTime() - 10 * 60 * 1000).toISOString();
+  }
   if (range === '24h') {
     return new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
   }
@@ -163,10 +166,10 @@ export async function GET(req: NextRequest) {
   try {
     const supabase = gate.supabase;
     const { searchParams } = new URL(req.url);
-    const rangeParam = (searchParams.get('range') || 'today') as TimeframeKey;
-    const range: TimeframeKey = ['today', '24h', '7d'].includes(rangeParam)
+    const rangeParam = (searchParams.get('range') || '10m') as TimeframeKey;
+    const range: TimeframeKey = ['10m', 'today', '24h', '7d'].includes(rangeParam)
       ? rangeParam
-      : 'today';
+      : '10m';
 
     const now = new Date();
     const nowMs = now.getTime();

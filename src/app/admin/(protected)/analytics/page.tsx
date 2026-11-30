@@ -22,7 +22,7 @@ import { formatPaise } from '@/lib/format';
 import { ANALYTICS_EXCLUDE_KEY } from '@/components/tracking/LiveHeartbeat';
 import styles from './analytics.module.css';
 
-type TimeframeKey = 'today' | '24h' | '7d';
+type TimeframeKey = '10m' | 'today' | '24h' | '7d';
 type FunnelViewKey = 'timeframe' | 'live10m';
 
 interface FunnelSnapshot {
@@ -92,11 +92,16 @@ interface LiveAnalyticsPayload {
   timestamp: string;
 }
 
-const TIMEFRAME_OPTIONS: Array<{ id: TimeframeKey; label: string }> = [
-  { id: 'today', label: 'Today (IST)' },
-  { id: '24h', label: 'Last 24h' },
-  { id: '7d', label: 'Last 7 Days' },
+const TIMEFRAME_OPTIONS: Array<{ id: TimeframeKey; label: string; summary: string }> = [
+  { id: '10m', label: 'Live (10 min)', summary: 'Showing live activity from the last 10 minutes' },
+  { id: 'today', label: 'Today (IST)', summary: 'Showing activity since 12:00 AM IST today' },
+  { id: '24h', label: 'Last 24h', summary: 'Showing rolling 24-hour window' },
+  { id: '7d', label: 'Last 7 Days', summary: 'Showing last 7 IST days' },
 ];
+
+function plural(n: number, singular: string, pluralWord = `${singular}s`): string {
+  return `${n} ${n === 1 ? singular : pluralWord}`;
+}
 
 function formatRelativeTime(iso: string): string {
   const then = new Date(iso).getTime();
@@ -141,7 +146,7 @@ function ActionBadge({ action }: { action: 'page_view' | 'add_to_cart' | 'checko
 }
 
 export default function AdminLiveAnalyticsPage() {
-  const [range, setRange] = useState<TimeframeKey>('today');
+  const [range, setRange] = useState<TimeframeKey>('10m');
   const [funnelView, setFunnelView] = useState<FunnelViewKey>('timeframe');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [browserExcluded, setBrowserExcluded] = useState(false);
@@ -256,8 +261,11 @@ export default function AdminLiveAnalyticsPage() {
     activeCartsTotalPaise: 0,
   };
 
-  const activeFunnel =
-    funnelView === 'live10m'
+  const activeRangeOption =
+    TIMEFRAME_OPTIONS.find((opt) => opt.id === range) || TIMEFRAME_OPTIONS[0];
+
+  const effectiveFunnel =
+    range === '10m' || funnelView === 'live10m'
       ? data?.funnel.live10m || { sessions: 0, addedToCart: 0, reachedCheckout: 0, purchased: 0 }
       : data?.funnel.timeframe || { sessions: 0, addedToCart: 0, reachedCheckout: 0, purchased: 0 };
 
@@ -279,24 +287,67 @@ export default function AdminLiveAnalyticsPage() {
 
   return (
     <div className={styles.page}>
-      {/* Header Bar */}
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>KickoffPro · Storefront Intelligence</p>
-          <h1 className={styles.title}>Live Analytics</h1>
-          <p className={styles.subtitle}>
-            Real-time human storefront activity, conversion velocity, and traffic intelligence (IST).
-          </p>
+      {/* Two-Tier Header Bar */}
+      <header className={styles.headerWrap}>
+        <div className={styles.headerTop}>
+          <div>
+            <p className={styles.eyebrow}>KickoffPro · Storefront Intelligence</p>
+            <h1 className={styles.title}>Live Analytics</h1>
+            <p className={styles.subtitle}>
+              Real-time human storefront activity, conversion velocity, and traffic intelligence (IST).
+            </p>
+          </div>
+
+          <div className={styles.headerActions}>
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              className={styles.livePill}
+              title={autoRefresh ? 'Pause 15s auto-refresh' : 'Resume 15s auto-refresh'}
+            >
+              <span className={autoRefresh ? styles.liveDot : styles.pausedDot} />
+              <span>{autoRefresh ? 'Live · 15s' : 'Paused'}</span>
+              {autoRefresh ? (
+                <Pause size={12} color="#64748b" />
+              ) : (
+                <Play size={12} color="#64748b" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => fetchAnalytics(true)}
+              className={styles.btnSecondary}
+            >
+              <RefreshCw size={13} />
+              {refreshing ? 'Refreshing' : 'Refresh'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleExcludeBrowser}
+              className={`${styles.btnSecondary} ${
+                browserExcluded ? styles.btnToggleActive : ''
+              }`}
+              title="Prevent your own storefront visits on this browser from counting in analytics"
+            >
+              <Ban size={13} />
+              {browserExcluded ? 'Browser Excluded' : 'Exclude Browser'}
+            </button>
+          </div>
         </div>
 
-        <div className={styles.controls}>
-          {/* Timeframe Selector */}
+        <div className={styles.toolbarRow}>
           <div className={styles.segmented}>
             {TIMEFRAME_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setRange(opt.id)}
+                onClick={() => {
+                  setRange(opt.id);
+                  setFunnelView('timeframe');
+                }}
                 className={`${styles.segmentBtn} ${
                   range === opt.id ? styles.segmentBtnActive : ''
                 }`}
@@ -306,41 +357,7 @@ export default function AdminLiveAnalyticsPage() {
             ))}
           </div>
 
-          {/* Live Status Pill (Pause / Resume) */}
-          <button
-            type="button"
-            onClick={() => setAutoRefresh((v) => !v)}
-            className={styles.livePill}
-            title={autoRefresh ? 'Pause 15s auto-refresh' : 'Resume 15s auto-refresh'}
-          >
-            <span className={autoRefresh ? styles.liveDot : styles.pausedDot} />
-            <span>{autoRefresh ? 'Live · 15s' : 'Paused'}</span>
-            {autoRefresh ? <Pause size={12} color="#64748b" /> : <Play size={12} color="#64748b" />}
-          </button>
-
-          {/* Manual Refresh */}
-          <button
-            type="button"
-            disabled={refreshing}
-            onClick={() => fetchAnalytics(true)}
-            className={styles.btnSecondary}
-          >
-            <RefreshCw size={13} />
-            {refreshing ? 'Refreshing' : 'Refresh'}
-          </button>
-
-          {/* Exclude My Browser */}
-          <button
-            type="button"
-            onClick={handleToggleExcludeBrowser}
-            className={`${styles.btnSecondary} ${
-              browserExcluded ? styles.btnToggleActive : ''
-            }`}
-            title="Prevent your own storefront visits on this browser from counting in analytics"
-          >
-            <Ban size={13} />
-            {browserExcluded ? 'This Browser Excluded' : 'Exclude This Browser'}
-          </button>
+          <span className={styles.rangeHint}>{activeRangeOption.summary}</span>
         </div>
       </header>
 
@@ -372,18 +389,18 @@ export default function AdminLiveAnalyticsPage() {
         </div>
       )}
 
-      {/* Top KPI Strip (5 Crisp Metric Cards) */}
+      {/* Top KPI Strip (5 Aligned Metric Cards) */}
       <section className={styles.kpiGrid}>
         <div className={styles.kpiCard}>
           <div className={styles.kpiLabelRow}>
-            <span className={styles.kpiLabel}>Visitors Right Now</span>
+            <span className={styles.kpiLabel}>Visitors Now</span>
             <span className={styles.liveDot} />
           </div>
           <div className={styles.kpiValue}>{kpis.visitorsRightNow}</div>
           <div className={styles.kpiSub}>
             {kpis.activeCartsCount > 0
-              ? `${kpis.activeCartsCount} active carts (${formatPaise(kpis.activeCartsTotalPaise)})`
-              : 'Distinct sessions in last 5 min'}
+              ? `${plural(kpis.activeCartsCount, 'active cart')} (${formatPaise(kpis.activeCartsTotalPaise)})`
+              : 'Active in last 5 min'}
           </div>
         </div>
 
@@ -416,7 +433,7 @@ export default function AdminLiveAnalyticsPage() {
 
         <div className={styles.kpiCard}>
           <div className={styles.kpiLabelRow}>
-            <span className={styles.kpiLabel}>Conversion Rate</span>
+            <span className={styles.kpiLabel}>Conversion</span>
             <Activity size={14} color="#64748b" />
           </div>
           <div className={styles.kpiValue}>{kpis.conversionRatePct.toFixed(2)}%</div>
@@ -424,38 +441,40 @@ export default function AdminLiveAnalyticsPage() {
         </div>
       </section>
 
-      {/* Conversion Funnel Card (Full Width) */}
+      {/* Conversion Funnel Card (Full Width, Uniform Step Baselines) */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <div className={styles.cardTitleGroup}>
             <h2 className={styles.cardTitle}>Conversion Funnel</h2>
             <span className={styles.cardSub}>
-              {funnelView === 'live10m'
-                ? 'Active shoppers in last 10 minutes'
-                : 'Progression across selected timeframe'}
+              {range === '10m' || funnelView === 'live10m'
+                ? 'Last 10 minutes'
+                : activeRangeOption.label}
             </span>
           </div>
 
-          <div className={styles.segmented}>
-            <button
-              type="button"
-              onClick={() => setFunnelView('timeframe')}
-              className={`${styles.segmentBtn} ${
-                funnelView === 'timeframe' ? styles.segmentBtnActive : ''
-              }`}
-            >
-              Selected Timeframe
-            </button>
-            <button
-              type="button"
-              onClick={() => setFunnelView('live10m')}
-              className={`${styles.segmentBtn} ${
-                funnelView === 'live10m' ? styles.segmentBtnActive : ''
-              }`}
-            >
-              Live (Last 10 min)
-            </button>
-          </div>
+          {range !== '10m' && (
+            <div className={styles.segmented}>
+              <button
+                type="button"
+                onClick={() => setFunnelView('timeframe')}
+                className={`${styles.segmentBtn} ${
+                  funnelView === 'timeframe' ? styles.segmentBtnActive : ''
+                }`}
+              >
+                {activeRangeOption.label}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFunnelView('live10m')}
+                className={`${styles.segmentBtn} ${
+                  funnelView === 'live10m' ? styles.segmentBtnActive : ''
+                }`}
+              >
+                Live (10 min)
+              </button>
+            </div>
+          )}
         </div>
 
         <div className={styles.funnelGrid}>
@@ -464,11 +483,14 @@ export default function AdminLiveAnalyticsPage() {
               <span className={styles.funnelStepLabel}>1. Sessions</span>
               <span className={styles.funnelRateBadge}>100.0%</span>
             </div>
-            <div className={styles.funnelCount}>{activeFunnel.sessions}</div>
+            <div className={styles.funnelMid}>
+              <span className={styles.funnelCount}>{effectiveFunnel.sessions}</span>
+              <span className={styles.funnelCaption}>Total entry</span>
+            </div>
             <div className={styles.barTrack}>
               <div
                 className={styles.barFill}
-                style={{ width: activeFunnel.sessions > 0 ? '100%' : '0%' }}
+                style={{ width: effectiveFunnel.sessions > 0 ? '100%' : '0%' }}
               />
             </div>
           </div>
@@ -477,31 +499,42 @@ export default function AdminLiveAnalyticsPage() {
             <div className={styles.funnelStepTop}>
               <span className={styles.funnelStepLabel}>2. Added to Cart</span>
               <span className={styles.funnelRateBadge}>
-                {pctOf(activeFunnel.addedToCart, activeFunnel.sessions)} cart rate
+                {pctOf(effectiveFunnel.addedToCart, effectiveFunnel.sessions)}
               </span>
             </div>
-            <div className={styles.funnelCount}>{activeFunnel.addedToCart}</div>
+            <div className={styles.funnelMid}>
+              <span className={styles.funnelCount}>{effectiveFunnel.addedToCart}</span>
+              <span className={styles.funnelCaption}>Cart rate</span>
+            </div>
             <div className={styles.barTrack}>
               <div
                 className={styles.barFill}
-                style={{ width: `${barWidthPct(activeFunnel.addedToCart, activeFunnel.sessions)}%` }}
+                style={{
+                  width: `${barWidthPct(effectiveFunnel.addedToCart, effectiveFunnel.sessions)}%`,
+                }}
               />
             </div>
           </div>
 
           <div className={styles.funnelStep}>
             <div className={styles.funnelStepTop}>
-              <span className={styles.funnelStepLabel}>3. Reached Checkout</span>
+              <span className={styles.funnelStepLabel}>3. Checkout</span>
               <span className={styles.funnelRateBadge}>
-                {pctOf(activeFunnel.reachedCheckout, activeFunnel.sessions)} checkout rate
+                {pctOf(effectiveFunnel.reachedCheckout, effectiveFunnel.sessions)}
               </span>
             </div>
-            <div className={styles.funnelCount}>{activeFunnel.reachedCheckout}</div>
+            <div className={styles.funnelMid}>
+              <span className={styles.funnelCount}>{effectiveFunnel.reachedCheckout}</span>
+              <span className={styles.funnelCaption}>Checkout rate</span>
+            </div>
             <div className={styles.barTrack}>
               <div
                 className={styles.barFill}
                 style={{
-                  width: `${barWidthPct(activeFunnel.reachedCheckout, activeFunnel.sessions)}%`,
+                  width: `${barWidthPct(
+                    effectiveFunnel.reachedCheckout,
+                    effectiveFunnel.sessions,
+                  )}%`,
                 }}
               />
             </div>
@@ -511,43 +544,119 @@ export default function AdminLiveAnalyticsPage() {
             <div className={styles.funnelStepTop}>
               <span className={styles.funnelStepLabel}>4. Purchased</span>
               <span className={styles.funnelRateBadge}>
-                {pctOf(activeFunnel.purchased, activeFunnel.sessions)} buy rate
+                {pctOf(effectiveFunnel.purchased, effectiveFunnel.sessions)}
               </span>
             </div>
-            <div className={styles.funnelCount}>{activeFunnel.purchased}</div>
+            <div className={styles.funnelMid}>
+              <span className={styles.funnelCount}>{effectiveFunnel.purchased}</span>
+              <span className={styles.funnelCaption}>Buy rate</span>
+            </div>
             <div className={styles.barTrack}>
               <div
                 className={styles.barFill}
-                style={{ width: `${barWidthPct(activeFunnel.purchased, activeFunnel.sessions)}%` }}
+                style={{
+                  width: `${barWidthPct(effectiveFunnel.purchased, effectiveFunnel.sessions)}%`,
+                }}
               />
             </div>
           </div>
         </div>
       </section>
 
-      {/* Main 2-Column Intelligence Grid */}
-      <div className={styles.mainGrid}>
-        {/* Left Column */}
-        <div className={styles.columnStack}>
-          {/* Top Locations */}
-          <section className={styles.card}>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <MapPin size={15} color="#0f172a" />
-                <h2 className={styles.cardTitle}>Top Locations (Real Visitors)</h2>
-              </div>
-              <span className={styles.cardSub}>{kpis.sessions} human sessions</span>
+      {/* Row 1 (Paired Symmetrical Cards): Active Pages | Top Viewed Products */}
+      <div className={styles.pairedGrid}>
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <div className={styles.cardTitleGroup}>
+              <Eye size={15} color="#0f172a" />
+              <h2 className={styles.cardTitle}>Pages Active Right Now</h2>
             </div>
+            <span className={styles.cardSub}>Last 5 min</span>
+          </div>
 
+          <div className={styles.cardBodyGrow}>
+            {data?.activePagesNow && data.activePagesNow.length > 0 ? (
+              <div className={styles.listRows}>
+                {data.activePagesNow.map((page) => (
+                  <div key={page.path} className={styles.listRowTop}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className={styles.listPrimary}>{page.productName || page.path}</div>
+                      {page.productName && (
+                        <div className={styles.listSecondary}>{page.path}</div>
+                      )}
+                    </div>
+                    <span className={styles.listMetric}>
+                      {plural(page.visitors, 'visitor')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className={styles.emptyState}>No active shoppers right now</div>
+            )}
+          </div>
+        </section>
+
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <div className={styles.cardTitleGroup}>
+              <ShoppingBag size={15} color="#0f172a" />
+              <h2 className={styles.cardTitle}>Top Viewed Products</h2>
+            </div>
+            <span className={styles.cardSub}>Views &amp; Add-to-Carts</span>
+          </div>
+
+          <div className={styles.cardBodyGrow}>
+            {data?.topProducts && data.topProducts.length > 0 ? (
+              <div className={styles.listRows}>
+                {data.topProducts.map((prod) => (
+                  <div key={prod.slug} className={styles.listRowTop}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className={styles.listPrimary}>{prod.productName}</div>
+                      <div className={styles.listSecondary}>{prod.path}</div>
+                    </div>
+                    <div className={styles.productRowMeta}>
+                      <span className={styles.listMetric}>{plural(prod.views, 'view')}</span>
+                      <span className={styles.listMetricSub}>{prod.addToCarts} ATC</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className={styles.emptyState}>
+                No product views recorded in this timeframe yet.
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Row 2 (Paired Symmetrical Cards): Top Locations | Traffic Sources */}
+      <div className={styles.pairedGrid}>
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <div className={styles.cardTitleGroup}>
+              <MapPin size={15} color="#0f172a" />
+              <h2 className={styles.cardTitle}>Top Locations (Real Visitors)</h2>
+            </div>
+            <span className={styles.cardSub}>{plural(kpis.sessions, 'human session')}</span>
+          </div>
+
+          <div className={styles.cardBodyGrow}>
             {data?.locations && data.locations.length > 0 ? (
               <div className={styles.listRows}>
                 {data.locations.map((loc, idx) => (
-                  <div key={`${loc.country}-${loc.state}-${loc.city}-${idx}`} className={styles.listRow}>
+                  <div
+                    key={`${loc.country}-${loc.state}-${loc.city}-${idx}`}
+                    className={styles.listRow}
+                  >
                     <div className={styles.listRowTop}>
                       <span className={styles.listPrimary}>
                         {loc.city}, {loc.state}, {loc.country}
                       </span>
-                      <span className={styles.listMetric}>{loc.sessions} sessions</span>
+                      <span className={styles.listMetric}>
+                        {plural(loc.sessions, 'session')}
+                      </span>
                     </div>
                     <div className={styles.barTrack}>
                       <div className={styles.barFill} style={{ width: `${loc.barPct}%` }} />
@@ -560,32 +669,34 @@ export default function AdminLiveAnalyticsPage() {
                 No verified human location sessions in this timeframe.
               </div>
             )}
+          </div>
 
-            <div className={styles.cardFooter}>
-              <span>{data?.botPingsBlocked ?? 0} bot pings blocked</span>
-              {(data?.botPingsBlocked ?? 0) > 0 && (
-                <button
-                  type="button"
-                  disabled={purging}
-                  onClick={handlePurgeBots}
-                  className={styles.btnInlineAction}
-                >
-                  <Trash2 size={11} style={{ marginRight: 4, verticalAlign: 'text-top' }} />
-                  {purging ? 'Purging...' : 'Purge Bot Records'}
-                </button>
-              )}
+          <div className={styles.cardFooter}>
+            <span>{plural(data?.botPingsBlocked ?? 0, 'bot ping')} blocked</span>
+            {(data?.botPingsBlocked ?? 0) > 0 && (
+              <button
+                type="button"
+                disabled={purging}
+                onClick={handlePurgeBots}
+                className={styles.btnInlineAction}
+              >
+                <Trash2 size={11} style={{ marginRight: 4, verticalAlign: 'text-top' }} />
+                {purging ? 'Purging...' : 'Purge Bot Records'}
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <div className={styles.cardTitleGroup}>
+              <Globe size={15} color="#0f172a" />
+              <h2 className={styles.cardTitle}>Traffic Sources &amp; UTM Attribution</h2>
             </div>
-          </section>
+            <span className={styles.cardSub}>Channel share</span>
+          </div>
 
-          {/* Traffic Sources & UTM Attribution */}
-          <section className={styles.card}>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <Globe size={15} color="#0f172a" />
-                <h2 className={styles.cardTitle}>Traffic Sources &amp; UTM Attribution</h2>
-              </div>
-            </div>
-
+          <div className={styles.cardBodyGrow}>
             {data?.trafficSources && data.trafficSources.length > 0 ? (
               <div className={styles.listRows}>
                 {data.trafficSources.map((src) => (
@@ -605,170 +716,111 @@ export default function AdminLiveAnalyticsPage() {
             ) : (
               <div className={styles.emptyState}>No referral attribution recorded yet.</div>
             )}
-          </section>
-
-          {/* Device Breakdown */}
-          <section className={styles.card}>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <Smartphone size={15} color="#0f172a" />
-                <h2 className={styles.cardTitle}>Device Breakdown</h2>
-              </div>
-            </div>
-
-            <div className={styles.deviceMultiBar}>
-              <div
-                className={styles.deviceSegmentMobile}
-                style={{ width: `${mobileDevice.pct}%` }}
-                title={`Mobile: ${mobileDevice.pct}%`}
-              />
-              <div
-                className={styles.deviceSegmentDesktop}
-                style={{ width: `${desktopDevice.pct}%` }}
-                title={`Desktop: ${desktopDevice.pct}%`}
-              />
-              <div
-                className={styles.deviceSegmentTablet}
-                style={{ width: `${tabletDevice.pct}%` }}
-                title={`Tablet: ${tabletDevice.pct}%`}
-              />
-            </div>
-
-            <div className={styles.deviceLegend}>
-              <div className={styles.deviceItem}>
-                <span className={styles.deviceItemTop}>
-                  <Smartphone size={13} color="#0f172a" />
-                  Mobile
-                </span>
-                <span className={styles.deviceItemVal}>{mobileDevice.pct}%</span>
-                <span className={styles.cardSub}>{mobileDevice.sessions} sessions</span>
-              </div>
-
-              <div className={styles.deviceItem}>
-                <span className={styles.deviceItemTop}>
-                  <Laptop size={13} color="#475569" />
-                  Desktop
-                </span>
-                <span className={styles.deviceItemVal}>{desktopDevice.pct}%</span>
-                <span className={styles.cardSub}>{desktopDevice.sessions} sessions</span>
-              </div>
-
-              <div className={styles.deviceItem}>
-                <span className={styles.deviceItemTop}>
-                  <Tablet size={13} color="#64748b" />
-                  Tablet
-                </span>
-                <span className={styles.deviceItemVal}>{tabletDevice.pct}%</span>
-                <span className={styles.cardSub}>{tabletDevice.sessions} sessions</span>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* Right Column */}
-        <div className={styles.columnStack}>
-          {/* Pages Active Right Now */}
-          <section className={styles.card}>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <Eye size={15} color="#0f172a" />
-                <h2 className={styles.cardTitle}>Pages Active Right Now</h2>
-              </div>
-              <span className={styles.cardSub}>Last 5 min</span>
-            </div>
-
-            {data?.activePagesNow && data.activePagesNow.length > 0 ? (
-              <div className={styles.listRows}>
-                {data.activePagesNow.map((page) => (
-                  <div key={page.path} className={styles.listRowTop}>
-                    <div style={{ minWidth: 0 }}>
-                      <div className={styles.listPrimary}>
-                        {page.productName || page.path}
-                      </div>
-                      {page.productName && (
-                        <div className={styles.listSecondary}>{page.path}</div>
-                      )}
-                    </div>
-                    <span className={styles.listMetric}>
-                      {page.visitors} {page.visitors === 1 ? 'visitor' : 'visitors'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className={styles.emptyState}>No active shoppers right now</div>
-            )}
-          </section>
-
-          {/* Top Viewed Products */}
-          <section className={styles.card}>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <ShoppingBag size={15} color="#0f172a" />
-                <h2 className={styles.cardTitle}>Top Viewed Products</h2>
-              </div>
-              <span className={styles.cardSub}>Views &amp; Add-to-Carts</span>
-            </div>
-
-            {data?.topProducts && data.topProducts.length > 0 ? (
-              <div className={styles.listRows}>
-                {data.topProducts.map((prod) => (
-                  <div key={prod.slug} className={styles.listRowTop}>
-                    <div style={{ minWidth: 0 }}>
-                      <div className={styles.listPrimary}>{prod.productName}</div>
-                      <div className={styles.listSecondary}>{prod.path}</div>
-                    </div>
-                    <div className={styles.productRowMeta}>
-                      <span className={styles.listMetric}>{prod.views} views</span>
-                      <span className={styles.listMetricSub}>{prod.addToCarts} ATC</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className={styles.emptyState}>
-                No product views recorded in this timeframe yet.
-              </div>
-            )}
-          </section>
-
-          {/* Real-Time Visitor Activity Stream */}
-          <section className={styles.card}>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <Activity size={15} color="#0f172a" />
-                <h2 className={styles.cardTitle}>Real-Time Visitor Activity Stream</h2>
-              </div>
-              <span className={styles.cardSub}>Latest 20 events</span>
-            </div>
-
-            {data?.activityStream && data.activityStream.length > 0 ? (
-              <div className={styles.streamList}>
-                {data.activityStream.map((ev) => (
-                  <div key={ev.id} className={styles.streamRow}>
-                    <div className={styles.streamLeft}>
-                      <div className={styles.streamMeta}>
-                        <ActionBadge action={ev.action} />
-                        <DeviceIcon device={ev.deviceType} />
-                        <span>{ev.location}</span>
-                      </div>
-                      <div className={styles.listPrimary}>
-                        {ev.productName ? `${ev.productName} · ` : ''}
-                        <span className={styles.listSecondary}>{ev.path}</span>
-                      </div>
-                    </div>
-                    <span className={styles.streamTime}>{formatRelativeTime(ev.timestamp)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className={styles.emptyState}>
-                Waiting for verified human storefront activity.
-              </div>
-            )}
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
+
+      {/* Row 3 (Full Width Compact Strip): Device Breakdown */}
+      <section className={styles.card}>
+        <div className={styles.cardHeader}>
+          <div className={styles.cardTitleGroup}>
+            <Smartphone size={15} color="#0f172a" />
+            <h2 className={styles.cardTitle}>Device Breakdown</h2>
+          </div>
+          <span className={styles.cardSub}>{plural(kpis.sessions, 'session')}</span>
+        </div>
+
+        <div className={styles.deviceMultiBar}>
+          <div
+            className={styles.deviceSegmentMobile}
+            style={{ width: `${mobileDevice.pct}%` }}
+            title={`Mobile: ${mobileDevice.pct}%`}
+          />
+          <div
+            className={styles.deviceSegmentDesktop}
+            style={{ width: `${desktopDevice.pct}%` }}
+            title={`Desktop: ${desktopDevice.pct}%`}
+          />
+          <div
+            className={styles.deviceSegmentTablet}
+            style={{ width: `${tabletDevice.pct}%` }}
+            title={`Tablet: ${tabletDevice.pct}%`}
+          />
+        </div>
+
+        <div className={styles.deviceLegend}>
+          <div className={styles.deviceItem}>
+            <span className={styles.deviceItemLeft}>
+              <Smartphone size={14} color="#0f172a" />
+              Mobile
+            </span>
+            <div className={styles.deviceItemRight}>
+              <span className={styles.deviceItemVal}>{mobileDevice.pct}%</span>
+              <span className={styles.cardSub}>({mobileDevice.sessions})</span>
+            </div>
+          </div>
+
+          <div className={styles.deviceItem}>
+            <span className={styles.deviceItemLeft}>
+              <Laptop size={14} color="#475569" />
+              Desktop
+            </span>
+            <div className={styles.deviceItemRight}>
+              <span className={styles.deviceItemVal}>{desktopDevice.pct}%</span>
+              <span className={styles.cardSub}>({desktopDevice.sessions})</span>
+            </div>
+          </div>
+
+          <div className={styles.deviceItem}>
+            <span className={styles.deviceItemLeft}>
+              <Tablet size={14} color="#64748b" />
+              Tablet
+            </span>
+            <div className={styles.deviceItemRight}>
+              <span className={styles.deviceItemVal}>{tabletDevice.pct}%</span>
+              <span className={styles.cardSub}>({tabletDevice.sessions})</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Row 4 (Full Width): Real-Time Visitor Activity Stream */}
+      <section className={styles.card}>
+        <div className={styles.cardHeader}>
+          <div className={styles.cardTitleGroup}>
+            <Activity size={15} color="#0f172a" />
+            <h2 className={styles.cardTitle}>Real-Time Visitor Activity Stream</h2>
+          </div>
+          <span className={styles.cardSub}>Latest 20 human events</span>
+        </div>
+
+        {data?.activityStream && data.activityStream.length > 0 ? (
+          <div className={styles.streamList}>
+            {data.activityStream.map((ev) => (
+              <div key={ev.id} className={styles.streamRow}>
+                <div>
+                  <ActionBadge action={ev.action} />
+                </div>
+                <div className={styles.streamLocation}>
+                  <DeviceIcon device={ev.deviceType} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {ev.location}
+                  </span>
+                </div>
+                <div className={styles.listPrimary}>
+                  {ev.productName ? `${ev.productName} · ` : ''}
+                  <span className={styles.listSecondary}>{ev.path}</span>
+                </div>
+                <span className={styles.streamTime}>{formatRelativeTime(ev.timestamp)}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className={styles.emptyState}>
+            Waiting for verified human storefront activity in this timeframe.
+          </div>
+        )}
+      </section>
     </div>
   );
 }
