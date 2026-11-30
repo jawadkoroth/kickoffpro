@@ -132,6 +132,7 @@ export async function GET(req: NextRequest) {
     supabase
       .from('visitor_sessions')
       .select('id, reached_checkout_at, current_path, last_active_at')
+      .eq('is_bot', false)
       .gte('last_active_at', from.toISOString())
       .lte('last_active_at', to.toISOString()),
     supabase
