@@ -1,933 +1,816 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  RevenueTrendChart,
-  OrderTrendChart,
-  PaymentSplitBar,
-} from '@/components/admin/DashboardCharts';
+  Activity,
+  ArrowRight,
+  Banknote,
+  ChevronRight,
+  Image as ImageIcon,
+  Layers,
+  Megaphone,
+  Package,
+  Plus,
+  RefreshCw,
+  ShoppingBag,
+  ShoppingCart,
+  TrendingUp,
+} from 'lucide-react';
 import { ADMIN_ORDER_CREATED_EVENT } from '@/components/admin/AdminRealtimeProvider';
-import AdminWelcome from '@/components/admin/AdminWelcome';
-import DownloadReportControl from '@/components/admin/DownloadReportControl';
+import DashboardDrilldownModal, {
+  type DrilldownOrderItem,
+  type DrilldownStockItem,
+  type QueueKey,
+} from '@/components/admin/DashboardDrilldownModal';
+import { getSwatchBackground } from '@/lib/catalog/colorSwatches';
+import styles from './dashboard.module.css';
 
-type Preset = 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'custom';
+type TimeframeKey = 'today' | '7d' | '30d' | 'all';
 
-interface Analytics {
-  range: { from: string; to: string; daysInRange: number };
-  revenue: {
-    gross: number;
-    discount: number;
-    shipping: number;
-    codFee: number;
-    total: number;
-    prepaid: number;
-    cod: number;
-    cancelled: number;
-    trendPct: number;
+interface DashboardSummaryPayload {
+  range: TimeframeKey;
+  kpis: {
+    totalSalesPaise: number;
+    ordersCount: number;
+    aovPaise: number;
+    humanSessions: number;
+    conversionRate: number;
+    visitorsRightNow: number;
+    prepaidOrders: number;
+    prepaidSalesPaise: number;
+    codOrders: number;
+    codSalesPaise: number;
+    prepaidSharePct: number;
+    pendingCodPaise: number;
+    salesDeltaPct: number | null;
+    ordersDeltaPct: number | null;
+    sessionsDeltaPct: number | null;
   };
-  orders: {
+  queues: {
+    pendingToShip: DrilldownOrderItem[];
+    returnRequests: DrilldownOrderItem[];
+    rtoOrders: DrilldownOrderItem[];
+    outOfStock: DrilldownStockItem[];
+    lowStock: DrilldownStockItem[];
+    inTransit: DrilldownOrderItem[];
+  };
+  fulfillmentMix: {
     total: number;
-    realized: number;
-    pending: number;
-    confirmed: number;
-    shipped: number;
+    pendingDispatch: number;
+    inTransit: number;
     delivered: number;
-    cancelled: number;
-    paymentSplit: { online: number; cod: number; prepaidPct: number; codPct: number };
-    stuck: number;
+    rtoOrCancelled: number;
   };
-  aov: number;
-  repeatCustomers: number;
-  funnel: {
-    sessions: number;
-    reachedCheckout: number;
-    conversionRatePct: number;
-  };
-  discounts: {
-    totalDiscountPaise: number;
-    couponOrdersCount: number;
-    topCoupons: { code: string; orders: number; discountPaise: number; revenuePaise: number }[];
-  };
-  trend: { day: string; revenue: number; orders: number }[];
-  recentOrders: {
+  trend: Array<{
+    key: string;
+    label: string;
+    revenuePaise: number;
+    orders: number;
+  }>;
+  topProducts: Array<{
     id: string;
-    order_number: string;
-    total_paise: number;
-    order_status: string;
-    payment_status: string;
-    payment_method: string;
-    customer_name: string;
-    created_at: string;
-  }[];
-  needsAction: { unconfirmed: number; failed: number; stuck: number };
-  topProducts: {
-    product_id: string;
-    name: string;
-    qty: number;
-    revenue: number;
-  }[];
-  topSizes: {
-    size: string;
-    qty: number;
-    revenue: number;
-    sharePct: number;
-  }[];
-  recentCustomers: {
-    name: string;
-    phone: string;
-    last_order_at: string;
-  }[];
-  lowStock: {
-    product_id: string;
-    name: string;
-    size: string;
-    stock: number;
-    low_stock_alert?: boolean;
-  }[];
+    title: string;
+    slug: string | null;
+    thumbnail: string | null;
+    colorName: string | null;
+    colorHex: string | null;
+    colorSecondaryHex: string | null;
+    unitsSold: number;
+    revenuePaise: number;
+  }>;
+  recentOrders: DrilldownOrderItem[];
+  timestamp: string;
 }
 
-function startOfDay(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-function endOfDay(d: Date): Date {
-  const x = new Date(d);
-  x.setHours(23, 59, 59, 999);
-  return x;
-}
+const TIMEFRAME_OPTIONS: Array<{ id: TimeframeKey; label: string; hint: string }> = [
+  { id: 'today', label: 'Today (IST)', hint: 'Hourly pace since 12:00 AM IST' },
+  { id: '7d', label: 'Last 7 Days', hint: 'Last 7 IST calendar days' },
+  { id: '30d', label: 'Last 30 Days', hint: 'Last 30 IST calendar days' },
+  { id: 'all', label: 'All Time', hint: 'Cumulative store performance' },
+];
 
-function presetRange(preset: Preset, customFrom?: string, customTo?: string) {
-  const now = new Date();
-  switch (preset) {
-    case 'today':
-      return { from: startOfDay(now), to: endOfDay(now) };
-    case 'yesterday': {
-      const y = new Date(now);
-      y.setDate(y.getDate() - 1);
-      return { from: startOfDay(y), to: endOfDay(y) };
-    }
-    case '7d': {
-      const f = new Date(now);
-      f.setDate(f.getDate() - 6);
-      return { from: startOfDay(f), to: endOfDay(now) };
-    }
-    case '30d': {
-      const f = new Date(now);
-      f.setDate(f.getDate() - 29);
-      return { from: startOfDay(f), to: endOfDay(now) };
-    }
-    case 'month': {
-      const f = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { from: startOfDay(f), to: endOfDay(now) };
-    }
-    case 'custom': {
-      const f = customFrom ? new Date(customFrom) : startOfDay(now);
-      const t = customTo ? new Date(customTo) : endOfDay(now);
-      return { from: startOfDay(f), to: endOfDay(t) };
-    }
-  }
+function formatRs(paise: number): string {
+  return `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
 }
 
-const formatPrice = (paise: number) =>
-  '₹' + (paise / 100).toLocaleString('en-IN');
+function formatShortAge(iso: string): string {
+  const diffMs = Math.max(0, Date.now() - new Date(iso).getTime());
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return `${Math.max(1, mins)}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
 
-const formatRelative = (iso: string) => {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const m = Math.floor(diffMs / 60000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
-};
+function DeltaBadge({ delta }: { delta: number | null }) {
+  if (delta === null) return null;
+  const cls =
+    delta > 0 ? styles.deltaUp : delta < 0 ? styles.deltaDown : styles.deltaFlat;
+  const sign = delta > 0 ? '+' : '';
+  return (
+    <span className={`${styles.deltaPill} ${cls}`}>
+      {sign}
+      {delta}%
+    </span>
+  );
+}
 
-export default function AdminDashboard() {
-  const [preset, setPreset] = useState<Preset>('7d');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [data, setData] = useState<Analytics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+function SalesTrendChart({
+  data,
+}: {
+  data: DashboardSummaryPayload['trend'];
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const range = useMemo(
-    () => presetRange(preset, customFrom, customTo),
-    [preset, customFrom, customTo],
+  const maxRev = useMemo(
+    () => Math.max(1, ...data.map((d) => d.revenuePaise)),
+    [data],
   );
 
-  const fetchAnalytics = useCallback(async () => {
-    setError(null);
-    try {
-      const url = new URL('/api/admin/analytics', window.location.origin);
-      url.searchParams.set('from', range.from.toISOString());
-      url.searchParams.set('to', range.to.toISOString());
-      const res = await fetch(url.toString(), { cache: 'no-store' });
-      const json = await res.json();
-      if (!json.success) {
-        setError(json.error || 'Failed to load analytics');
-        return;
-      }
-      setData(json as Analytics);
-    } catch (err) {
-      console.error('[ANALYTICS_FETCH]', err);
-      setError('Failed to load analytics');
-    } finally {
-      setLoading(false);
-    }
-  }, [range.from, range.to]);
+  const activeIndex =
+    hoverIdx !== null && data[hoverIdx] ? hoverIdx : data.length > 0 ? data.length - 1 : -1;
+  const activePoint = activeIndex >= 0 ? data[activeIndex] : null;
 
-  // Initial + filter-change fetch (debounced for custom range typing).
-  useEffect(() => {
-    setLoading(true);
-    if (refetchTimer.current) clearTimeout(refetchTimer.current);
-    refetchTimer.current = setTimeout(fetchAnalytics, 200);
-    return () => {
-      if (refetchTimer.current) clearTimeout(refetchTimer.current);
-    };
-  }, [fetchAnalytics]);
+  if (data.length === 0) {
+    return <div className={styles.emptyState}>No sales trend data in this period.</div>;
+  }
 
-  // Realtime: refetch on new-order event (debounced so a burst of
-  // inserts doesn't hammer the API).
-  useEffect(() => {
-    let pending: ReturnType<typeof setTimeout> | null = null;
-    const onOrder = () => {
-      if (pending) clearTimeout(pending);
-      pending = setTimeout(() => {
-        fetchAnalytics();
-      }, 800);
-    };
-    window.addEventListener(ADMIN_ORDER_CREATED_EVENT, onOrder);
-    return () => {
-      window.removeEventListener(ADMIN_ORDER_CREATED_EVENT, onOrder);
-      if (pending) clearTimeout(pending);
-    };
-  }, [fetchAnalytics]);
+  const width = 560;
+  const height = 200;
+  const padLeft = 10;
+  const padRight = 10;
+  const padTop = 14;
+  const padBottom = 28;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+  const slotW = plotW / Math.max(1, data.length);
+  const barW = Math.max(4, Math.min(28, slotW * 0.56));
+
+  // Keep X labels sparse enough so 24/30 points never collide
+  const labelStride = Math.max(1, Math.ceil(data.length / 7));
 
   return (
     <div>
-      {/* Personalized Admin Welcome */}
-      <AdminWelcome />
-
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 'var(--space-4)',
-          gap: 'var(--space-2)',
-          flexWrap: 'wrap',
-        }}
-      >
-        <h1 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Dashboard</h1>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <FilterPills
-            preset={preset}
-            onChange={(p) => setPreset(p)}
-            customFrom={customFrom}
-            customTo={customTo}
-            setCustomFrom={setCustomFrom}
-            setCustomTo={setCustomTo}
-          />
-          <DownloadReportControl
-            defaultFrom={range.from.toISOString()}
-            defaultTo={range.to.toISOString()}
-          />
-        </div>
-      </div>
-
-      {error && (
-        <div className="warning-banner" style={{ marginBottom: 'var(--space-4)' }}>
-          ⚠ {error}
+      {activePoint && (
+        <div className={styles.chartTooltip}>
+          <span>
+            Bucket: <strong>{activePoint.label}</strong>
+          </span>
+          <span>
+            Revenue: <strong>{formatRs(activePoint.revenuePaise)}</strong> · Orders:{' '}
+            <strong>{activePoint.orders}</strong>
+          </span>
         </div>
       )}
 
-      {/* Stuck orders banner */}
-      {data && data.orders.stuck > 0 && (
-        <div className="warning-banner" style={{ marginBottom: 'var(--space-4)' }}>
-          ⚠ {data.orders.stuck} online order{data.orders.stuck > 1 ? 's' : ''}{' '}
-          pending payment &gt; 30 min
-          <Link
-            href="/admin/orders?filter=stuck"
-            style={{
-              marginLeft: 'auto',
-              textDecoration: 'underline',
-              fontSize: '0.8125rem',
-            }}
-          >
-            Review →
-          </Link>
-        </div>
-      )}
-
-      {/* Executive KPI Row */}
-      <div className="stats-grid" style={{ marginBottom: 'var(--space-4)' }}>
-        <MetricCard
-          label="Net Revenue"
-          value={loading || !data ? '—' : formatPrice(data.revenue.total)}
-          accent="success"
-          subtext={data ? `Gross GMV: ${formatPrice(data.revenue.gross)}` : undefined}
-          trend={
-            data
-              ? { pct: data.revenue.trendPct, label: 'vs prev period' }
-              : undefined
-          }
-          loading={loading}
-        />
-        <MetricCard
-          label="Discount Spend"
-          value={loading || !data ? '—' : formatPrice(data.revenue.discount)}
-          subtext={
-            data
-              ? `${data.discounts.couponOrdersCount} coupon order${data.discounts.couponOrdersCount === 1 ? '' : 's'}`
-              : undefined
-          }
-          loading={loading}
-        />
-        <MetricCard
-          label="AOV & Orders"
-          value={loading || !data ? '—' : formatPrice(data.aov)}
-          subtext={
-            data
-              ? `${data.orders.realized} active / ${data.orders.total} total`
-              : undefined
-          }
-          loading={loading}
-        />
-        <MetricCard
-          label="Conversion Rate"
-          value={loading || !data ? '—' : `${data.funnel.conversionRatePct}%`}
-          accent="info"
-          subtext={
-            data
-              ? `${data.funnel.sessions} sessions · ${data.funnel.reachedCheckout} checkout`
-              : undefined
-          }
-          loading={loading}
-        />
-      </div>
-
-      {/* Status & COD/Prepaid Split Row */}
-      <div className="stats-grid" style={{ marginBottom: 'var(--space-5)' }}>
-        <MetricCard
-          label="Pending"
-          value={data ? String(data.orders.pending) : '—'}
-          accent="warning"
-          loading={loading}
-        />
-        <MetricCard
-          label="Confirmed"
-          value={data ? String(data.orders.confirmed) : '—'}
-          accent="info"
-          loading={loading}
-        />
-        <MetricCard
-          label="Shipped / Delivered"
-          value={data ? `${data.orders.shipped} / ${data.orders.delivered}` : '—'}
-          accent="success"
-          loading={loading}
-        />
-        <MetricCard
-          label="Cancelled / RTO"
-          value={data ? String(data.orders.cancelled) : '—'}
-          accent={data && data.orders.cancelled > 0 ? 'error' : undefined}
-          subtext={
-            data && data.revenue.cancelled > 0
-              ? `Lost: ${formatPrice(data.revenue.cancelled)}`
-              : undefined
-          }
-          loading={loading}
-        />
-      </div>
-
-      {/* Charts */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 'var(--space-3)',
-          marginBottom: 'var(--space-5)',
-        }}
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className={styles.chartSvg}
+        onMouseLeave={() => setHoverIdx(null)}
+        aria-label="Sales trend chart"
       >
-        <ChartCard title="Revenue trend">
-          {data ? <RevenueTrendChart data={data.trend} /> : <ChartSkeleton />}
-        </ChartCard>
-        <ChartCard title="Orders trend">
-          {data ? <OrderTrendChart data={data.trend} /> : <ChartSkeleton />}
-        </ChartCard>
-        <ChartCard title="Prepaid vs COD Split">
-          {data ? (
-            <div style={{ paddingTop: 8 }}>
-              <PaymentSplitBar
-                online={data.orders.paymentSplit.online}
-                cod={data.orders.paymentSplit.cod}
+        {/* Subtle horizontal baseline gridlines */}
+        {[0, 0.5, 1].map((frac) => {
+          const y = padTop + plotH * (1 - frac);
+          return (
+            <line
+              key={frac}
+              x1={padLeft}
+              x2={width - padRight}
+              y1={y}
+              y2={y}
+              stroke="#e2e8f0"
+              strokeWidth="1"
+              strokeDasharray={frac === 0 ? undefined : '3 3'}
+            />
+          );
+        })}
+
+        {data.map((point, idx) => {
+          const cx = padLeft + idx * slotW + slotW / 2;
+          const barH =
+            point.revenuePaise > 0
+              ? Math.max(4, (point.revenuePaise / maxRev) * plotH)
+              : 2;
+          const x = cx - barW / 2;
+          const y = padTop + plotH - barH;
+          const isHighlighted = idx === hoverIdx;
+          const showLabel =
+            idx === 0 || idx === data.length - 1 || idx % labelStride === 0;
+
+          return (
+            <g
+              key={point.key}
+              onMouseEnter={() => setHoverIdx(idx)}
+              style={{ cursor: 'pointer' }}
+            >
+              {/* Invisible full-height hover hit zone */}
+              <rect
+                x={padLeft + idx * slotW}
+                y={padTop}
+                width={slotW}
+                height={plotH}
+                fill="transparent"
               />
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  marginTop: 'var(--space-3)',
-                  fontSize: '0.75rem',
-                  color: 'var(--text-muted)',
-                }}
+              <rect
+                x={x}
+                y={y}
+                width={barW}
+                height={barH}
+                rx={3}
+                fill={
+                  point.revenuePaise === 0
+                    ? '#e2e8f0'
+                    : isHighlighted
+                      ? '#0f172a'
+                      : '#334155'
+                }
+              />
+              {showLabel && (
+                <text
+                  x={cx}
+                  y={height - 8}
+                  textAnchor="middle"
+                  fontSize="10"
+                  fill="#64748b"
+                >
+                  {point.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+export default function AdminDashboardPage() {
+  const [range, setRange] = useState<TimeframeKey>('today');
+  const [data, setData] = useState<DashboardSummaryPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activeQueue, setActiveQueue] = useState<QueueKey | null>(null);
+  const realtimeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchSummary = useCallback(
+    async (isManual = false) => {
+      if (isManual) setRefreshing(true);
+      try {
+        const res = await fetch(`/api/admin/dashboard/summary?range=${range}`, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          throw new Error(json?.error || `Failed to load dashboard (${res.status})`);
+        }
+        setData(json as DashboardSummaryPayload);
+        setError(null);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to load dashboard summary');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [range],
+  );
+
+  useEffect(() => {
+    fetchSummary();
+  }, [fetchSummary]);
+
+  // Realtime auto-refresh on new orders
+  useEffect(() => {
+    const onNewOrder = () => {
+      if (realtimeTimer.current) clearTimeout(realtimeTimer.current);
+      realtimeTimer.current = setTimeout(() => {
+        fetchSummary();
+      }, 800);
+    };
+    window.addEventListener(ADMIN_ORDER_CREATED_EVENT, onNewOrder);
+    return () => {
+      window.removeEventListener(ADMIN_ORDER_CREATED_EVENT, onNewOrder);
+      if (realtimeTimer.current) clearTimeout(realtimeTimer.current);
+    };
+  }, [fetchSummary]);
+
+  if (loading && !data) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.loadingBox}>Loading Store Command Center...</div>
+      </div>
+    );
+  }
+
+  const kpis = data?.kpis || {
+    totalSalesPaise: 0,
+    ordersCount: 0,
+    aovPaise: 0,
+    humanSessions: 0,
+    conversionRate: 0,
+    visitorsRightNow: 0,
+    prepaidOrders: 0,
+    prepaidSalesPaise: 0,
+    codOrders: 0,
+    codSalesPaise: 0,
+    prepaidSharePct: 0,
+    pendingCodPaise: 0,
+    salesDeltaPct: null,
+    ordersDeltaPct: null,
+    sessionsDeltaPct: null,
+  };
+
+  const queues = data?.queues || {
+    pendingToShip: [],
+    returnRequests: [],
+    rtoOrders: [],
+    outOfStock: [],
+    lowStock: [],
+    inTransit: [],
+  };
+
+  const mix = data?.fulfillmentMix || {
+    total: 0,
+    pendingDispatch: 0,
+    inTransit: 0,
+    delivered: 0,
+    rtoOrCancelled: 0,
+  };
+
+  const activeRangeMeta =
+    TIMEFRAME_OPTIONS.find((opt) => opt.id === range) || TIMEFRAME_OPTIONS[0];
+
+  const queueCards: Array<{
+    key: QueueKey;
+    title: string;
+    count: number;
+    caption: string;
+    tone: 'neutral' | 'warn' | 'alert' | 'info';
+  }> = [
+    {
+      key: 'pendingToShip',
+      title: 'Pending to Ship',
+      count: queues.pendingToShip.length,
+      caption: 'Awaiting dispatch',
+      tone: queues.pendingToShip.length > 0 ? 'warn' : 'neutral',
+    },
+    {
+      key: 'returnRequests',
+      title: 'Return / Exchange Requests',
+      count: queues.returnRequests.length,
+      caption: 'Open customer cases',
+      tone: queues.returnRequests.length > 0 ? 'warn' : 'neutral',
+    },
+    {
+      key: 'rtoOrders',
+      title: 'RTO & Delivery Issues',
+      count: queues.rtoOrders.length,
+      caption: 'Exceptions & returns',
+      tone: queues.rtoOrders.length > 0 ? 'alert' : 'neutral',
+    },
+    {
+      key: 'outOfStock',
+      title: 'Out of Stock',
+      count: queues.outOfStock.length,
+      caption: 'Zero-unit SKUs or sizes',
+      tone: queues.outOfStock.length > 0 ? 'alert' : 'neutral',
+    },
+    {
+      key: 'lowStock',
+      title: 'Low Stock',
+      count: queues.lowStock.length,
+      caption: 'Sizes with 1–3 units',
+      tone: queues.lowStock.length > 0 ? 'warn' : 'neutral',
+    },
+    {
+      key: 'inTransit',
+      title: 'In Transit',
+      count: queues.inTransit.length,
+      caption: 'Active courier parcels',
+      tone: queues.inTransit.length > 0 ? 'info' : 'neutral',
+    },
+  ];
+
+  const modalOrders =
+    activeQueue && activeQueue !== 'outOfStock' && activeQueue !== 'lowStock'
+      ? queues[activeQueue]
+      : [];
+  const modalStock =
+    activeQueue === 'outOfStock' || activeQueue === 'lowStock' ? queues[activeQueue] : [];
+
+  const pctShare = (n: number, denom: number) =>
+    denom > 0 ? Math.round((n / denom) * 100) : 0;
+
+  return (
+    <div className={styles.page}>
+      {/* Two-Tier Header */}
+      <header className={styles.headerWrap}>
+        <div className={styles.headerTop}>
+          <div>
+            <p className={styles.eyebrow}>KickoffPro · Operations</p>
+            <h1 className={styles.title}>Dashboard</h1>
+            <p className={styles.subtitle}>Store Command Center · IST</p>
+          </div>
+
+          <div className={styles.headerActions}>
+            <Link href="/admin/analytics" className={styles.liveLinkPill}>
+              <span className={styles.liveDot} />
+              <span>{kpis.visitorsRightNow} live now</span>
+            </Link>
+
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => fetchSummary(true)}
+              className={styles.btnSecondary}
+            >
+              <RefreshCw size={13} />
+              {refreshing ? 'Refreshing' : 'Refresh'}
+            </button>
+
+            <Link href="/admin/products/new" className={styles.btnPrimary}>
+              <Plus size={14} />
+              Add Product
+            </Link>
+
+            <Link href="/admin/orders" className={styles.btnSecondary}>
+              <ShoppingCart size={13} />
+              Orders
+            </Link>
+
+            <Link href="/admin/broadcasts" className={styles.btnSecondary}>
+              <Megaphone size={13} />
+              Broadcast
+            </Link>
+          </div>
+        </div>
+
+        <div className={styles.toolbarRow}>
+          <div className={styles.segmented}>
+            {TIMEFRAME_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRange(opt.id)}
+                className={`${styles.segmentBtn} ${
+                  range === opt.id ? styles.segmentBtnActive : ''
+                }`}
               >
-                <span>
-                  Prepaid {data.orders.paymentSplit.prepaidPct}% ({data.orders.paymentSplit.online}): {formatPrice(data.revenue.prepaid)}
-                </span>
-                <span>
-                  COD {data.orders.paymentSplit.codPct}% ({data.orders.paymentSplit.cod}): {formatPrice(data.revenue.cod)}
-                </span>
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <span className={styles.rangeHint}>{activeRangeMeta.hint}</span>
+        </div>
+      </header>
+
+      {/* Error Banner */}
+      {error && (
+        <div className={styles.errorBanner}>
+          <span>
+            <strong>Dashboard Error:</strong> {error}
+          </span>
+          <button type="button" onClick={() => fetchSummary(true)} className={styles.btnSecondary}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Top KPI Strip (5 Aligned Metric Cards) */}
+      <section className={styles.kpiGrid}>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Total Sales</span>
+            <TrendingUp size={14} color="#64748b" />
+          </div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiValue}>{formatRs(kpis.totalSalesPaise)}</span>
+            <DeltaBadge delta={kpis.salesDeltaPct} />
+          </div>
+          <div className={styles.kpiSub}>Non-cancelled realized revenue</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Orders</span>
+            <ShoppingBag size={14} color="#64748b" />
+          </div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiValue}>{kpis.ordersCount}</span>
+            <DeltaBadge delta={kpis.ordersDeltaPct} />
+          </div>
+          <div className={styles.kpiSub}>AOV {formatRs(kpis.aovPaise)}</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Human Sessions</span>
+            <Activity size={14} color="#64748b" />
+          </div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiValue}>{kpis.humanSessions}</span>
+            <DeltaBadge delta={kpis.sessionsDeltaPct} />
+          </div>
+          <div className={styles.kpiSub}>Verified non-bot storefront visits</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Conversion Rate</span>
+            <Layers size={14} color="#64748b" />
+          </div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiValue}>{kpis.conversionRate.toFixed(2)}%</span>
+          </div>
+          <div className={styles.kpiSub}>Orders / human sessions</div>
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabelRow}>
+            <span className={styles.kpiLabel}>Prepaid vs COD</span>
+            <Banknote size={14} color="#64748b" />
+          </div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiValue}>{kpis.prepaidSharePct}% Prepaid</span>
+          </div>
+          <div className={styles.kpiSub}>{formatRs(kpis.pendingCodPaise)} COD in transit</div>
+        </div>
+      </section>
+
+      {/* Needs Attention & Live Operations Grid (6 Clickable Action Cards) */}
+      <section className={styles.sectionWrap}>
+        <div className={styles.sectionTop}>
+          <h2 className={styles.sectionTitle}>Needs Attention &amp; Live Operations</h2>
+          <span className={styles.sectionSub}>Click any queue to inspect &amp; act</span>
+        </div>
+
+        <div className={styles.queueGrid}>
+          {queueCards.map((q) => {
+            const cardCls =
+              q.tone === 'alert'
+                ? styles.queueCardAlert
+                : q.tone === 'warn'
+                  ? styles.queueCardWarn
+                  : '';
+            const dotCls =
+              q.tone === 'alert'
+                ? styles.statusDotAlert
+                : q.tone === 'warn'
+                  ? styles.statusDotWarn
+                  : q.tone === 'info'
+                    ? styles.statusDotInfo
+                    : styles.statusDotNeutral;
+
+            return (
+              <button
+                key={q.key}
+                type="button"
+                onClick={() => setActiveQueue(q.key)}
+                className={`${styles.queueCard} ${cardCls}`}
+              >
+                <div className={styles.queueTop}>
+                  <span className={styles.queueTitleRow}>
+                    <span className={dotCls} />
+                    {q.title}
+                  </span>
+                </div>
+
+                <div className={styles.queueCount}>{q.count}</div>
+
+                <div className={styles.queueFoot}>
+                  <span>{q.caption}</span>
+                  <span className={styles.queueCta}>
+                    View details
+                    <ChevronRight size={13} />
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Paired Row 1: Sales Trend + Cashflow & Fulfillment Mix */}
+      <div className={styles.pairedTrendRow}>
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>Sales &amp; Orders Trend</h2>
+            <span className={styles.sectionSub}>{activeRangeMeta.label}</span>
+          </div>
+          <SalesTrendChart data={data?.trend || []} />
+        </section>
+
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>Cashflow &amp; Fulfillment Mix</h2>
+            <span className={styles.sectionSub}>{kpis.ordersCount} realized orders</span>
+          </div>
+
+          <div className={styles.splitBar}>
+            <div
+              className={styles.splitPrepaid}
+              style={{
+                width: `${kpis.ordersCount > 0 ? kpis.prepaidSharePct : 50}%`,
+              }}
+            />
+            <div
+              className={styles.splitCod}
+              style={{
+                width: `${kpis.ordersCount > 0 ? 100 - kpis.prepaidSharePct : 50}%`,
+              }}
+            />
+          </div>
+
+          <div className={styles.splitSummaryRow}>
+            <div className={styles.splitStatBox}>
+              <div className={styles.splitStatLabel}>
+                <span className={styles.splitDotDark} />
+                Prepaid
+              </div>
+              <div className={styles.splitStatVal}>{formatRs(kpis.prepaidSalesPaise)}</div>
+              <div className={styles.splitStatSub}>{kpis.prepaidOrders} orders</div>
+            </div>
+
+            <div className={styles.splitStatBox}>
+              <div className={styles.splitStatLabel}>
+                <span className={styles.splitDotMuted} />
+                COD
+              </div>
+              <div className={styles.splitStatVal}>{formatRs(kpis.codSalesPaise)}</div>
+              <div className={styles.splitStatSub}>
+                {kpis.codOrders} orders ({formatRs(kpis.pendingCodPaise)} unsettled)
               </div>
             </div>
-          ) : (
-            <ChartSkeleton />
-          )}
-        </ChartCard>
-      </div>
+          </div>
 
-      {/* Two-col widgets */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 'var(--space-3)',
-          marginBottom: 'var(--space-5)',
-        }}
-      >
-        <SectionCard
-          title="Needs action"
-          empty={
-            data &&
-              data.needsAction.unconfirmed === 0 &&
-              data.needsAction.failed === 0 &&
-              data.needsAction.stuck === 0
-              ? 'All clear ✓'
-              : null
-          }
-        >
-          {data && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {data.needsAction.unconfirmed > 0 && (
-                <ActionRow
-                  label="Paid but unconfirmed"
-                  count={data.needsAction.unconfirmed}
-                  href="/admin/orders?filter=unconfirmed"
-                />
-              )}
-              {data.needsAction.failed > 0 && (
-                <ActionRow
-                  label="Failed payment"
-                  count={data.needsAction.failed}
-                  href="/admin/orders?filter=failed"
-                  tone="error"
-                />
-              )}
-              {data.needsAction.stuck > 0 && (
-                <ActionRow
-                  label="Stuck (online > 30 min)"
-                  count={data.needsAction.stuck}
-                  href="/admin/orders?filter=stuck"
-                  tone="warning"
-                />
-              )}
-            </div>
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="Low stock"
-          empty={data && data.lowStock.length === 0 ? 'No low-stock items' : null}
-        >
-          {data && data.lowStock.length > 0 && (
-            <ul
-              style={{
-                listStyle: 'none',
-                padding: 0,
-                margin: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              {data.lowStock.slice(0, 8).map((row, i) => (
-                <li
-                  key={`${row.product_id}-${row.size}-${i}`}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.8125rem',
-                    paddingBottom: 6,
-                    borderBottom:
-                      i < Math.min(7, data.lowStock.length - 1)
-                        ? '1px solid var(--border-color)'
-                        : 'none',
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '60%' }}>
-                    {row.name}{' '}
-                    <span className="text-muted">· {row.size}</span>
-                  </span>
-                  <span
-                    style={{
-                      color: row.stock === 0 ? 'var(--error)' : 'var(--warning)',
-                      fontWeight: 600,
-                      fontFamily: 'var(--font-mono, ui-monospace), monospace',
-                    }}
-                  >
-                    {row.stock}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-      </div>
-
-      {/* Top products + Recent customers */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 'var(--space-3)',
-          marginBottom: 'var(--space-5)',
-        }}
-      >
-        <SectionCard
-          title="Top products"
-          empty={data && data.topProducts.length === 0 ? 'No sales yet' : null}
-        >
-          {data && data.topProducts.length > 0 && (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {data.topProducts.map((p) => (
-                <li
-                  key={p.product_id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.8125rem',
-                    gap: 12,
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                    {p.name}
-                  </span>
-                  <span className="text-muted">×{p.qty}</span>
-                  <span style={{ fontWeight: 600 }}>{formatPrice(p.revenue)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="Top selling sizes"
-          empty={data && data.topSizes.length === 0 ? 'No size data yet' : null}
-        >
-          {data && data.topSizes.length > 0 && (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {data.topSizes.map((s) => (
-                <li
-                  key={s.size}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.8125rem',
-                    gap: 12,
-                  }}
-                >
-                  <span style={{ fontWeight: 600 }}>{s.size}</span>
-                  <span className="text-muted">×{s.qty} ({s.sharePct}%)</span>
-                  <span style={{ fontWeight: 600 }}>{formatPrice(s.revenue)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-      </div>
-
-      {/* Coupon Spend Impact + Recent customers */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 'var(--space-3)',
-          marginBottom: 'var(--space-5)',
-        }}
-      >
-        <SectionCard
-          title="Coupon & Promo Spend"
-          empty={data && data.discounts.topCoupons.length === 0 ? 'No discounts used in range' : null}
-        >
-          {data && data.discounts.topCoupons.length > 0 && (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {data.discounts.topCoupons.map((c) => (
-                <li
-                  key={c.code}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.8125rem',
-                    gap: 12,
-                  }}
-                >
-                  <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{c.code}</span>
-                  <span className="text-muted">{c.orders} orders</span>
-                  <span style={{ fontWeight: 600, color: 'var(--warning)' }}>
-                    −{formatPrice(c.discountPaise)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title={`Recent customers (${data?.repeatCustomers ?? 0} repeat)`}
-          empty={data && data.recentCustomers.length === 0 ? 'No customers yet' : null}
-        >
-          {data && data.recentCustomers.length > 0 && (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {data.recentCustomers.map((c, i) => (
-                <li
-                  key={`${c.phone}-${i}`}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.8125rem',
-                  }}
-                >
-                  <span>
-                    {c.name || '—'}{' '}
-                    <span className="text-muted" style={{ fontFamily: 'var(--font-mono, ui-monospace), monospace' }}>
-                      {c.phone}
+          <h3 className={styles.funnelHeading}>Fulfillment Funnel</h3>
+          <div className={styles.funnelList}>
+            {(
+              [
+                ['Pending Dispatch', mix.pendingDispatch],
+                ['In Transit', mix.inTransit],
+                ['Delivered', mix.delivered],
+                ['RTO / Cancelled', mix.rtoOrCancelled],
+              ] as Array<[string, number]>
+            ).map(([label, count]) => {
+              const pct = pctShare(count, mix.total);
+              return (
+                <div key={label}>
+                  <div className={styles.funnelRowTop}>
+                    <span>{label}</span>
+                    <span>
+                      <strong>{count}</strong> ({pct}%)
                     </span>
-                  </span>
-                  <span className="text-muted">{formatRelative(c.last_order_at)}</span>
-                </li>
+                  </div>
+                  <div className={styles.barTrack}>
+                    <div className={styles.barFill} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Paired Row 2: Top Selling Products + Recent Orders */}
+      <div className={styles.pairedBottomRow}>
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>Top Selling Products</h2>
+            <Link href="/admin/products" className={styles.cardLink}>
+              Catalog
+              <ArrowRight size={13} />
+            </Link>
+          </div>
+
+          {data?.topProducts && data.topProducts.length > 0 ? (
+            <div className={styles.listStack}>
+              {data.topProducts.map((prod) => (
+                <Link
+                  key={prod.id}
+                  href={`/admin/products/${prod.id}/edit`}
+                  className={styles.itemRow}
+                >
+                  <div className={styles.itemLeft}>
+                    <div className={styles.thumb}>
+                      {prod.thumbnail ? (
+                        <img
+                          src={prod.thumbnail}
+                          alt={prod.title}
+                          className={styles.thumbImg}
+                          loading="lazy"
+                        />
+                      ) : (
+                        <ImageIcon size={16} />
+                      )}
+                    </div>
+                    <div className={styles.rowText}>
+                      <span className={styles.rowPrimaryTitle}>{prod.title}</span>
+                      <div className={styles.rowSubMeta}>
+                        {(prod.colorHex || prod.colorName) && (
+                          <>
+                            <span
+                              className={styles.swatchDot}
+                              style={{
+                                background: prod.colorHex
+                                  ? getSwatchBackground(prod.colorHex, prod.colorSecondaryHex)
+                                  : '#e2e8f0',
+                              }}
+                            />
+                            <span>{prod.colorName || prod.colorHex}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={styles.rowRight}>
+                    <div className={styles.rowPrice}>{formatRs(prod.revenuePaise)}</div>
+                    <div className={styles.rowRightSub}>{prod.unitsSold} sold</div>
+                  </div>
+                </Link>
               ))}
-            </ul>
+            </div>
+          ) : (
+            <div className={styles.emptyState}>
+              No product sales recorded in this timeframe.
+            </div>
           )}
-        </SectionCard>
-      </div>
+        </section>
 
-      {/* Recent orders */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'baseline',
-          justifyContent: 'space-between',
-          marginBottom: 'var(--space-3)',
-        }}
-      >
-        <h2 style={{ fontSize: '1rem', fontWeight: 600 }}>Recent orders</h2>
-        <Link
-          href="/admin/orders"
-          style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}
-        >
-          View all →
-        </Link>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {loading && !data && (
-          <>
-            <SkeletonRow />
-            <SkeletonRow />
-            <SkeletonRow />
-          </>
-        )}
-        {data?.recentOrders.map((o) => (
-          <Link key={o.id} href={`/admin/orders/${o.id}`} className="order-card">
-            <div className="order-card-header">
-              <span style={{ fontWeight: 600, fontSize: '0.875rem', fontFamily: 'monospace' }}>
-                {o.order_number}
-              </span>
-              <span className={`badge badge-${o.order_status}`}>{o.order_status}</span>
+        <section className={styles.card}>
+          <div className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>Recent Orders</h2>
+            <Link href="/admin/orders" className={styles.cardLink}>
+              View All Orders
+              <ArrowRight size={13} />
+            </Link>
+          </div>
+
+          {data?.recentOrders && data.recentOrders.length > 0 ? (
+            <div className={styles.listStack}>
+              {data.recentOrders.map((ord) => (
+                <Link
+                  key={ord.id}
+                  href={`/admin/orders/${ord.id}`}
+                  className={styles.itemRow}
+                >
+                  <div className={styles.itemLeft}>
+                    <div className={styles.thumb}>
+                      {ord.primaryProduct.thumbnail ? (
+                        <img
+                          src={ord.primaryProduct.thumbnail}
+                          alt={ord.primaryProduct.title}
+                          className={styles.thumbImg}
+                          loading="lazy"
+                        />
+                      ) : (
+                        <Package size={16} />
+                      )}
+                    </div>
+                    <div className={styles.rowText}>
+                      <span className={styles.rowPrimaryTitle}>
+                        #{ord.orderNumber} · {ord.customerName}
+                      </span>
+                      <div className={styles.rowSubMeta}>
+                        {ord.city && <span>{ord.city}</span>}
+                        <span
+                          className={`${styles.payPill} ${
+                            ord.paymentMethod === 'COD' ? styles.payCod : styles.payPrepaid
+                          }`}
+                        >
+                          {ord.paymentMethod}
+                        </span>
+                        <span className={styles.statusPill}>{ord.status}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={styles.rowRight}>
+                    <div className={styles.rowPrice}>{formatRs(ord.totalPaise)}</div>
+                    <div className={styles.rowRightSub}>{formatShortAge(ord.createdAt)}</div>
+                  </div>
+                </Link>
+              ))}
             </div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: '0.8125rem',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <span>{o.customer_name || '—'} · {o.payment_method === 'cod' ? 'COD' : 'Online'}</span>
-              <span>{formatPrice(o.total_paise)}</span>
-            </div>
-          </Link>
-        ))}
-        {data?.recentOrders.length === 0 && (
-          <p className="text-muted" style={{ textAlign: 'center', padding: 'var(--space-6) 0' }}>
-            No orders in this range
-          </p>
-        )}
+          ) : (
+            <div className={styles.emptyState}>No recent orders yet.</div>
+          )}
+        </section>
       </div>
+
+      {/* In-Screen Drilldown Modal for All 6 Operational Queues */}
+      <DashboardDrilldownModal
+        activeQueue={activeQueue}
+        ordersList={modalOrders}
+        stockList={modalStock}
+        onClose={() => setActiveQueue(null)}
+      />
     </div>
-  );
-}
-
-/* ─────────────── small presentational helpers ─────────────── */
-
-function FilterPills({
-  preset,
-  onChange,
-  customFrom,
-  customTo,
-  setCustomFrom,
-  setCustomTo,
-}: {
-  preset: Preset;
-  onChange: (p: Preset) => void;
-  customFrom: string;
-  customTo: string;
-  setCustomFrom: (v: string) => void;
-  setCustomTo: (v: string) => void;
-}) {
-  const opts: { id: Preset; label: string }[] = [
-    { id: 'today', label: 'Today' },
-    { id: 'yesterday', label: 'Yesterday' },
-    { id: '7d', label: '7d' },
-    { id: '30d', label: '30d' },
-    { id: 'month', label: 'Month' },
-    { id: 'custom', label: 'Custom' },
-  ];
-  return (
-    <div
-      role="tablist"
-      aria-label="Date range filter"
-      style={{
-        display: 'flex',
-        gap: 6,
-        flexWrap: 'wrap',
-        alignItems: 'center',
-      }}
-    >
-      {opts.map((o) => {
-        const active = preset === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(o.id)}
-            style={{
-              border: '1px solid',
-              borderColor: active ? 'rgba(212,175,55,0.55)' : 'var(--border-color)',
-              background: active ? 'rgba(212,175,55,0.10)' : 'transparent',
-              color: active ? 'var(--gold, #D4AF37)' : 'var(--text)',
-              padding: '4px 10px',
-              borderRadius: 999,
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              letterSpacing: '0.04em',
-              cursor: 'pointer',
-            }}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-      {preset === 'custom' && (
-        <span style={{ display: 'inline-flex', gap: 6, marginLeft: 6 }}>
-          <input
-            type="date"
-            aria-label="From date"
-            value={customFrom}
-            onChange={(e) => setCustomFrom(e.target.value)}
-            style={dateInput}
-          />
-          <input
-            type="date"
-            aria-label="To date"
-            value={customTo}
-            onChange={(e) => setCustomTo(e.target.value)}
-            style={dateInput}
-          />
-        </span>
-      )}
-    </div>
-  );
-}
-
-const dateInput: React.CSSProperties = {
-  background: 'transparent',
-  border: '1px solid var(--border-color)',
-  borderRadius: 6,
-  color: 'var(--text)',
-  padding: '4px 6px',
-  fontSize: '0.75rem',
-  colorScheme: 'dark',
-};
-
-function MetricCard({
-  label,
-  value,
-  subtext,
-  accent,
-  trend,
-  loading,
-}: {
-  label: string;
-  value: string;
-  subtext?: string;
-  accent?: 'success' | 'warning' | 'info' | 'error';
-  trend?: { pct: number; label: string };
-  loading?: boolean;
-}) {
-  const colorMap: Record<string, string> = {
-    success: 'var(--success)',
-    warning: 'var(--warning)',
-    info: 'var(--info)',
-    error: 'var(--error)',
-  };
-  return (
-    <div className="stat-card">
-      <div
-        className="stat-value"
-        style={{ color: accent ? colorMap[accent] : undefined }}
-      >
-        {loading ? <span className="animate-pulse" style={{ opacity: 0.5 }}>—</span> : value}
-      </div>
-      <div className="stat-label">{label}</div>
-      {subtext && !loading && (
-        <div style={{ marginTop: 3, fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-          {subtext}
-        </div>
-      )}
-      {trend && (
-        <div
-          style={{
-            marginTop: 4,
-            fontSize: '0.7rem',
-            color:
-              trend.pct > 0
-                ? 'var(--success)'
-                : trend.pct < 0
-                  ? 'var(--error)'
-                  : 'var(--text-muted)',
-            letterSpacing: '0.04em',
-          }}
-        >
-          {trend.pct > 0 ? '▲ ' : trend.pct < 0 ? '▼ ' : ''}
-          {Math.abs(trend.pct)}% {trend.label}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ChartCard({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className="card"
-      style={{
-        padding: 'var(--space-3)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 'var(--space-2)',
-      }}
-    >
-      <p
-        className="input-label"
-        style={{ margin: 0, color: 'var(--text-muted)', fontWeight: 600, letterSpacing: '0.06em' }}
-      >
-        {title}
-      </p>
-      {children}
-    </div>
-  );
-}
-
-function SectionCard({
-  title,
-  children,
-  empty,
-}: {
-  title: string;
-  children: React.ReactNode;
-  empty: string | null;
-}) {
-  return (
-    <div className="card" style={{ padding: 'var(--space-3)' }}>
-      <p
-        className="input-label"
-        style={{ marginBottom: 'var(--space-3)', color: 'var(--text-muted)', fontWeight: 600, letterSpacing: '0.06em' }}
-      >
-        {title}
-      </p>
-      {empty ? (
-        <p className="text-muted" style={{ fontSize: '0.8125rem' }}>{empty}</p>
-      ) : (
-        children
-      )}
-    </div>
-  );
-}
-
-function ActionRow({
-  label,
-  count,
-  href,
-  tone,
-}: {
-  label: string;
-  count: number;
-  href: string;
-  tone?: 'warning' | 'error';
-}) {
-  const c =
-    tone === 'error'
-      ? 'var(--error)'
-      : tone === 'warning'
-        ? 'var(--warning)'
-        : 'var(--text)';
-  return (
-    <Link
-      href={href}
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '8px 10px',
-        border: '1px solid var(--border-color)',
-        borderRadius: 8,
-        textDecoration: 'none',
-        color: 'var(--text)',
-        fontSize: '0.8125rem',
-      }}
-    >
-      <span>{label}</span>
-      <span style={{ color: c, fontWeight: 700 }}>{count}</span>
-    </Link>
-  );
-}
-
-function SkeletonRow() {
-  return (
-    <div
-      className="skeleton"
-      style={{
-        height: 56,
-        borderRadius: 10,
-      }}
-    />
-  );
-}
-
-function ChartSkeleton() {
-  return (
-    <div
-      className="skeleton"
-      style={{ height: 120, borderRadius: 8 }}
-    />
   );
 }
