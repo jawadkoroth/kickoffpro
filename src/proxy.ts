@@ -92,6 +92,15 @@ export default async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
+  // Allow API admin requests (/api/admin/*) and requests with Bearer tokens to pass through
+  // so route handlers can perform dual-auth validation (Bearer token or cookie session).
+  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
+  const hasBearerToken = !!(authHeader && /^bearer\s+/i.test(authHeader));
+
+  if (pathname.startsWith('/api/admin/')) {
+    return response;
+  }
+
   // Routes that require an authenticated user.
   const requiresUser =
     pathname.startsWith('/profile') ||
@@ -101,7 +110,7 @@ export default async function proxy(request: NextRequest) {
   // Admin protected sub-tree (the /admin login page itself is public).
   const requiresAdmin = pathname.startsWith('/admin/');
 
-  if ((requiresUser || requiresAdmin) && !user) {
+  if ((requiresUser || requiresAdmin) && !user && !hasBearerToken) {
     if (requiresAdmin) {
       return NextResponse.redirect(new URL('/admin', request.url));
     } else {

@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server';
+import { gateAdmin } from '@/lib/admin/auth';
 import { apiSuccess, apiError } from '@/lib/api-response';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { notifyAdmins, isPushConfigured } from '@/lib/push/webPush';
+import { notifyAdmins } from '@/lib/push/webPush';
+import { sendAdminOrderPush } from '@/lib/push/fcmAdmin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,49 +10,37 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/admin/push/test
  *
- * Fires a one-shot push to every admin subscription so an operator
- * can verify the full pipeline end-to-end without placing a real
- * order. Returns the fan-out counts from `notifyAdmins` so the
- * caller can confirm that at least one subscription was reached.
- *
- * Admin-only. Returns 404 when web push is not configured on the
- * server so the UI can quietly hide the test button.
+ * Fires a one-shot push to every Web Push subscription AND Android FCM token
+ * so an operator or mobile app can verify the push pipeline end-to-end.
+ * Dual-auth protected (Bearer token or Cookie session).
  */
-
-async function gateAdmin() {
-  const ssr = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await ssr.auth.getUser();
-  if (!user) return { ok: false as const, status: 401, message: 'Unauthorized' };
-
-  const admin = createAdminClient();
-  const { data: row } = await admin
-    .from('admin_users')
-    .select('id')
-    .eq('id', user.id)
-    .maybeSingle();
-  if (!row) return { ok: false as const, status: 403, message: 'Not admin' };
-  return { ok: true as const, admin };
-}
-
-export async function POST(_req: NextRequest) {
-  if (!isPushConfigured()) {
-    return apiError(404, 'Web push is not configured on this server');
-  }
-  const gate = await gateAdmin();
+export async function POST(req: NextRequest) {
+  const gate = await gateAdmin(req);
   if (!gate.ok) return apiError(gate.status, gate.message);
 
-  const result = await notifyAdmins(gate.admin, {
-    title: 'KickoffPro — test notification',
-    body: 'If you see this, your push pipeline is live.',
+  const testPayload = {
+    title: '🔊 KickoffPro Test Alert',
+    body: '₹1,499.00 • PREPAID • Test Order #KOP-8492',
+    orderId: 'ord_test_999',
+    orderNumber: 'KOP-8492',
+    totalAmountInr: '1,499.00',
+    paymentType: 'PREPAID',
+    customerName: 'Rahul Sharma',
+    city: 'Mumbai',
+    itemSummary: '2x Oversized Gold Tee (L)',
     url: '/admin/dashboard',
     tag: `push-test-${Date.now()}`,
-  });
+  };
+
+  // 1. Web push fan-out
+  const webPushResult = await notifyAdmins(gate.supabase, testPayload);
+
+  // 2. Android FCM push fan-out
+  const fcmResult = await sendAdminOrderPush(gate.supabase, testPayload);
 
   return apiSuccess({
-    sent: result.sent,
-    pruned: result.pruned,
-    errored: result.errored,
+    webPush: webPushResult,
+    fcmPush: fcmResult,
+    message: 'Test notification triggered for Web Push and Android FCM.',
   });
 }

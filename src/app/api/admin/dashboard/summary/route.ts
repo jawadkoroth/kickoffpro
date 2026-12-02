@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { gateAdmin } from '@/lib/admin/auth';
 import { apiSuccess, apiError } from '@/lib/api-response';
 import { getPublicUrl } from '@/lib/media';
 import { normalizeHexColor } from '@/lib/catalog/colorSwatches';
@@ -89,76 +88,7 @@ interface ReturnRequestDbRow {
   created_at: string;
 }
 
-function extractAdminFirstName(
-  fullName: unknown,
-  email: string | undefined,
-): string {
-  if (typeof fullName === 'string' && fullName.trim()) {
-    const firstWord = fullName.trim().split(/\s+/)[0];
-    if (firstWord) {
-      return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
-    }
-  }
-  if (email && email.includes('@')) {
-    const localPart = email.split('@')[0] || '';
-    const firstToken = localPart.split(/[._-]/)[0];
-    if (firstToken) {
-      return firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase();
-    }
-  }
-  return 'Admin';
-}
 
-async function gateAdmin(req: NextRequest) {
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
-    return {
-      ok: false as const,
-      status: 500,
-      message: 'Server misconfiguration: SUPABASE_SERVICE_ROLE_KEY is missing.',
-    };
-  }
-
-  const host = req.headers.get('host') || '';
-  const isLocalhost =
-    host.startsWith('localhost:') ||
-    host === 'localhost' ||
-    host.startsWith('127.0.0.1:') ||
-    host === '127.0.0.1';
-  const isLocalDevAdmin = process.env.LOCAL_DEV_ADMIN === 'true' && isLocalhost;
-
-  let adminName = 'Admin';
-  try {
-    const serverSupabase = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await serverSupabase.auth.getUser();
-
-    if (!isLocalDevAdmin) {
-      if (!user) return { ok: false as const, status: 401, message: 'Unauthorized' };
-
-      const adminCheck = createAdminClient();
-      const { data: adminUser } = await adminCheck
-        .from('admin_users')
-        .select('id')
-        .eq('id', user.id)
-        .maybeSingle();
-      if (!adminUser) return { ok: false as const, status: 403, message: 'Forbidden' };
-    }
-
-    if (user) {
-      const metaName =
-        (user.user_metadata?.full_name as string | undefined) ||
-        (user.user_metadata?.name as string | undefined);
-      adminName = extractAdminFirstName(metaName, user.email);
-    }
-  } catch {
-    if (!isLocalDevAdmin) {
-      return { ok: false as const, status: 401, message: 'Unauthorized' };
-    }
-  }
-
-  return { ok: true as const, supabase: createAdminClient(), adminName };
-}
 
 function getIstDateStr(d: Date): string {
   return new Intl.DateTimeFormat('en-CA', {

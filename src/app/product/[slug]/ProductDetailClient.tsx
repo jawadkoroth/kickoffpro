@@ -112,7 +112,7 @@ export default function ProductDetailClient({
           setLiveEta(data.eta);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -132,7 +132,7 @@ export default function ProductDetailClient({
     try {
       sessionStorage.removeItem('_decart_open');
       sessionStorage.removeItem('_decart_pane');
-    } catch {}
+    } catch { }
   }, []);
 
   const handleOpenTryOn = useCallback(() => {
@@ -236,8 +236,8 @@ export default function ProductDetailClient({
   const hasSalePrice = product.sale_price_paise != null && product.sale_price_paise < originalPrice;
   const isBestOfferApplied = Boolean(
     bestOffer?.couponCode &&
-      (appliedCoupon?.code === bestOffer.couponCode ||
-        (couponApplied && couponCode.toUpperCase() === bestOffer.couponCode)),
+    (appliedCoupon?.code === bestOffer.couponCode ||
+      (couponApplied && couponCode.toUpperCase() === bestOffer.couponCode)),
   );
   const discountAmount = isBestOfferApplied
     ? Math.min(bestOffer!.savingsPaise, basePrice)
@@ -477,11 +477,10 @@ export default function ProductDetailClient({
                 {bestOffer.couponCode && bestOffer.savingsPaise > 0 && (
                   <button
                     type="button"
-                    className={`${styles.bestOfferApplyBtn} ${
-                      appliedCoupon?.code === bestOffer.couponCode || couponApplied
+                    className={`${styles.bestOfferApplyBtn} ${appliedCoupon?.code === bestOffer.couponCode || couponApplied
                         ? styles.bestOfferAppliedBtn
                         : ''
-                    }`}
+                      }`}
                     onClick={() => {
                       const code = bestOffer.couponCode!;
                       setCouponCode(code);
@@ -710,7 +709,7 @@ export default function ProductDetailClient({
                 onClick={handleAddToCart}
                 style={{ width: '100%', fontSize: '0.875rem', textTransform: 'uppercase' }}
               >
-                {addedToCart ? <><Check size={16} style={{marginRight:'8px'}}/> ADDED TO CART</> : <><ShoppingCart size={16} style={{marginRight:'8px'}}/> ADD TO CART</>}
+                {addedToCart ? <><Check size={16} style={{ marginRight: '8px' }} /> ADDED TO CART</> : <><ShoppingCart size={16} style={{ marginRight: '8px' }} /> ADD TO CART</>}
               </button>
             </div>
           </div>
@@ -785,17 +784,17 @@ export default function ProductDetailClient({
 
       {/* Global Size Chart Modal */}
       {showSizeGuide && (
-        <div 
+        <div
           className={styles.modalOverlay}
           onClick={() => setShowSizeGuide(false)}
         >
-          <div 
+          <div
             className={styles.modalContent}
             onClick={e => e.stopPropagation()}
           >
             <div className={styles.modalHeader}>
               <h3 className={styles.modalTitle}>Size Guide</h3>
-              <button 
+              <button
                 type="button"
                 className={styles.modalClose}
                 onClick={() => setShowSizeGuide(false)}
