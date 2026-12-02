@@ -18,13 +18,16 @@ export interface FcmPushResult {
   pruned: number;
 }
 
+export type PushCategory = 'orders' | 'returns' | 'rto' | 'inventory';
+
 /**
  * Sends high-priority Android push notifications with order_chaching.mp3 sound
- * to all registered admin devices in `admin_push_tokens`.
+ * to all registered admin devices in `admin_push_tokens` respecting user notification toggles.
  */
 export async function sendAdminOrderPush(
   supabase: SupabaseClient,
   payload: AdminOrderPushPayload,
+  category: PushCategory = 'orders',
 ): Promise<FcmPushResult> {
   const fcmKey =
     process.env.FCM_SERVER_KEY ||
@@ -33,7 +36,7 @@ export async function sendAdminOrderPush(
 
   const { data: tokenRows, error } = await supabase
     .from('admin_push_tokens')
-    .select('id, fcm_token');
+    .select('id, fcm_token, notify_orders, notify_returns, notify_rto, notify_inventory');
 
   if (error) {
     console.error('[FCM_FETCH_TOKENS_ERROR]', error.message);
@@ -44,6 +47,26 @@ export async function sendAdminOrderPush(
     return { sent: 0, failed: 0, pruned: 0 };
   }
 
+  // Filter tokens by notification preference category
+  const eligibleRows = tokenRows.filter((row) => {
+    switch (category) {
+      case 'orders':
+        return row.notify_orders ?? true;
+      case 'returns':
+        return row.notify_returns ?? true;
+      case 'rto':
+        return row.notify_rto ?? true;
+      case 'inventory':
+        return row.notify_inventory ?? true;
+      default:
+        return true;
+    }
+  });
+
+  if (eligibleRows.length === 0) {
+    return { sent: 0, failed: 0, pruned: 0 };
+  }
+
   if (!fcmKey) {
     console.warn(
       '[FCM] FIREBASE_SERVER_KEY or FCM_SERVER_KEY is not configured in env vars. FCM push skipped.',
@@ -51,7 +74,7 @@ export async function sendAdminOrderPush(
     return { sent: 0, failed: 0, pruned: 0 };
   }
 
-  const tokens = tokenRows.map((r) => r.fcm_token as string);
+  const tokens = eligibleRows.map((r) => r.fcm_token as string);
   const deadTokenIds: string[] = [];
   let sentCount = 0;
   let failedCount = 0;
@@ -104,7 +127,7 @@ export async function sendAdminOrderPush(
             item.error === 'NotRegistered' ||
             item.error === 'InvalidRegistration'
           ) {
-            const deadId = tokenRows[index]?.id;
+            const deadId = eligibleRows[index]?.id;
             if (deadId) deadTokenIds.push(deadId);
           }
         });
@@ -123,13 +146,13 @@ export async function sendAdminOrderPush(
     await supabase.from('admin_push_tokens').delete().in('id', deadTokenIds);
   }
 
-  // Touch last_updated for tokens
+  // Touch last_updated for eligible tokens
   await supabase
     .from('admin_push_tokens')
     .update({ updated_at: new Date().toISOString() })
     .in(
       'id',
-      tokenRows.map((r) => r.id),
+      eligibleRows.map((r) => r.id),
     );
 
   return { sent: sentCount, failed: failedCount, pruned: deadTokenIds.length };
