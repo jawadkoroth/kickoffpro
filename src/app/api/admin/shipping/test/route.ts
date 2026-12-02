@@ -4,45 +4,32 @@
  * Performs a live operational test of the configured shipping provider.
  * Returns structured diagnostics for the admin diagnostics panel.
  *
- * Auth: Admin-only (via middleware or session validation)
+ * Auth: Admin-only via gateAdmin(req)
  * Response: ConnectionTestResult JSON
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateAdmin } from '@/lib/admin/auth';
 import { getActiveProvider } from '@/lib/shipping/registry';
 import { ConnectionTestResult } from '@/lib/shipping/types';
 import { logEvent } from '@/lib/log';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const t0 = Date.now();
 
   try {
+    const gate = await gateAdmin(req);
+    if (!gate.ok) {
+      return NextResponse.json({ error: gate.message }, { status: gate.status });
+    }
+    const adminClient = gate.supabase;
+
     const body = await req.json().catch(() => ({})) as { provider?: string };
     const requestedProvider = typeof body?.provider === 'string' && body.provider.trim()
       ? body.provider.trim().toLowerCase()
       : null;
 
-    // Auth check — require admin role
-    const supabase = await createServerSupabaseClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const { data: adminUser } = await supabase
-      .from('admin_users')
-      .select('role')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (!adminUser) {
-      return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-    }
-
-    const adminClient = createAdminClient();
     const { DelhiveryProvider } = await import('@/lib/shipping/delhivery');
     const { ShiprocketProvider } = await import('@/lib/shipping/shiprocket');
 

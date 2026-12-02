@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { apiSuccess, apiError } from '@/lib/api-response';
+import { gateAdmin } from '@/lib/admin/auth';
 import { dispatchOrderNotification } from '@/lib/notifications/orderNotifications';
 
 export const runtime = 'nodejs';
@@ -16,25 +15,12 @@ export const dynamic = 'force-dynamic';
  * `"shipped"` / `"delivered"` emails are guaranteed single-send.
  */
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ssr = await createServerSupabaseClient();
-    const {
-      data: { user },
-    } = await ssr.auth.getUser();
-
-    if (!user) return apiError(401, 'Unauthorized');
-
-    const supabase = createAdminClient();
-    const { data: adminUser } = await supabase
-      .from('admin_users')
-      .select('id')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (!adminUser) return apiError(403, 'Forbidden');
+    const gate = await gateAdmin(req);
+    if (!gate.ok) return apiError(gate.status, gate.message);
 
     const { id } = await params;
     const result = await dispatchOrderNotification({

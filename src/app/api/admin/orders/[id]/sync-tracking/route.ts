@@ -1,28 +1,10 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { apiSuccess, apiError } from '@/lib/api-response';
+import { gateAdmin } from '@/lib/admin/auth';
 import { syncShipmentTracking } from '@/lib/shipping/syncShipmentTracking';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-async function gateAdmin() {
-  const ssr = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await ssr.auth.getUser();
-  if (!user) return { ok: false as const, status: 401, message: 'Unauthorized' };
-
-  const admin = createAdminClient();
-  const { data: row } = await admin
-    .from('admin_users')
-    .select('id')
-    .eq('id', user.id)
-    .maybeSingle();
-  if (!row) return { ok: false as const, status: 403, message: 'Forbidden' };
-  return { ok: true as const };
-}
 
 /**
  * POST /api/admin/orders/[id]/sync-tracking
@@ -31,11 +13,11 @@ async function gateAdmin() {
  * updates scan history & courier milestone, and executes idempotent Delivered / RTO transitions.
  */
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const gate = await gateAdmin();
+    const gate = await gateAdmin(req);
     if (!gate.ok) return apiError(gate.status, gate.message);
 
     const { id } = await params;

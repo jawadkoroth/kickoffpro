@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
+import { gateAdmin } from '@/lib/admin/auth';
 import { logEvent } from '@/lib/log';
 import { createShipmentForOrder } from '@/lib/shipping';
 import {
@@ -42,19 +41,11 @@ export async function POST(
     };
     const mode = rawBody?.mode === 'manual' ? 'manual' : 'automated';
 
-    // 1. Verify admin
-    const serverSupabase = await createServerSupabaseClient();
-    const { data: { user } } = await serverSupabase.auth.getUser();
-    if (!user) return apiError(401, 'Unauthorized');
-
-    const supabase = createAdminClient();
-
-    const { data: adminUser } = await supabase
-      .from('admin_users')
-      .select('id')
-      .eq('id', user.id)
-      .single();
-    if (!adminUser) return apiError(401, 'Not admin');
+    // 1. Verify admin using dual-auth guard
+    const gate = await gateAdmin(req);
+    if (!gate.ok) return apiError(gate.status, gate.message);
+    const supabase = gate.supabase;
+    const userId = gate.userId;
 
     // 2. Get order
     const { data: order } = await supabase
@@ -128,7 +119,7 @@ export async function POST(
         courier: courierDisplay,
         tracking_id: trackingId,
         tracking_url: finalTrackingUrl,
-        admin_id: user.id,
+        admin_id: userId,
       }, { source: 'api', entityType: 'order', entityId: id });
 
       return apiSuccess({

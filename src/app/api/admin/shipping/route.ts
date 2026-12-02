@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
+import { gateAdmin } from '@/lib/admin/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,58 +15,8 @@ export const dynamic = 'force-dynamic';
  *   PATCH → admin-verified partial update. An empty/missing api_key
  *           in the payload leaves the stored key untouched.
  *
- * Auth model matches the other admin routes (/api/admin/upload,
- * /api/admin/orders/*): SSR cookie session → `auth.getUser()` →
- * `admin_users` lookup. Service-role client only used for the
- * actual DB read/write.
+ * Auth model: gateAdmin(req) supports dual-auth (Bearer JWT or Web Cookie).
  */
-
-async function verifyAdmin(): Promise<
-  | {
-      ok: true;
-      userId: string;
-      supabase: ReturnType<typeof createAdminClient>;
-      serverSupabase: Awaited<ReturnType<typeof createServerSupabaseClient>>;
-    }
-  | { ok: false; response: Response }
-> {
-  const serverSupabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await serverSupabase.auth.getUser();
-
-  if (!user) {
-    return { ok: false, response: apiError(401, 'Unauthorized') };
-  }
-
-  // 1. Check admin_users via user session (respects RLS auth.uid() = id)
-  const { data: adminFromSession } = await serverSupabase
-    .from('admin_users')
-    .select('id')
-    .eq('id', user.id)
-    .maybeSingle();
-
-  let isAdmin = Boolean(adminFromSession?.id);
-
-  // 2. Fallback to service role client check if available
-  const adminClient = createAdminClient();
-  if (!isAdmin) {
-    const { data: adminFromService } = await adminClient
-      .from('admin_users')
-      .select('id')
-      .eq('id', user.id)
-      .maybeSingle();
-    if (adminFromService?.id) {
-      isAdmin = true;
-    }
-  }
-
-  if (!isAdmin) {
-    return { ok: false, response: apiError(403, 'Not admin') };
-  }
-
-  return { ok: true, userId: user.id, supabase: adminClient, serverSupabase };
-}
 
 // Fields safe to read client-side. `api_key` is intentionally omitted.
 const READ_COLUMNS = [
@@ -107,15 +56,15 @@ const READ_COLUMNS = [
   'get_y_quantity',
 ].join(', ');
 
-export async function GET() {
-  const auth = await verifyAdmin();
-  if (!auth.ok) return auth.response;
+export async function GET(req: NextRequest) {
+  const gate = await gateAdmin(req);
+  if (!gate.ok) return apiError(gate.status, gate.message);
+  const supabase = gate.supabase;
 
   let data: Record<string, unknown> | null = null;
   let error: { code?: string; message?: string } | null = null;
 
-  // 1. Try service role client
-  const res1 = await auth.supabase
+  const res1 = await supabase
     .from('shipping_settings')
     .select(`${READ_COLUMNS}, api_key, auth_password, webhook_secret` as '*')
     .limit(1)
@@ -124,43 +73,16 @@ export async function GET() {
   data = (res1.data as Record<string, unknown> | null) ?? null;
   error = res1.error;
 
-  // 2. If blocked by RLS or error, try serverSupabase (session client with admin credentials)
-  if (error || !data) {
-    const res2 = await auth.serverSupabase
-      .from('shipping_settings')
-      .select(`${READ_COLUMNS}, api_key, auth_password, webhook_secret` as '*')
-      .limit(1)
-      .maybeSingle();
-    if (res2.data) {
-      data = (res2.data as Record<string, unknown> | null) ?? null;
-      error = null;
-    } else if (res2.error && !data) {
-      error = res2.error;
-    }
-  }
-
-  // 3. Fallback to SELECT * if a newly deployed column isn't migrated yet so the admin UI stays usable
+  // Fallback to SELECT * if a newly deployed column isn't migrated yet so the admin UI stays usable
   if (error && (error.code === '42703' || error.code === 'PGRST204')) {
     console.warn('[SHIPPING_SETTINGS_GET_SCHEMA_FALLBACK]', error.message);
-    const fallback = await auth.supabase
+    const fallback = await supabase
       .from('shipping_settings')
       .select('*')
       .limit(1)
       .maybeSingle();
     data = (fallback.data as Record<string, unknown> | null) ?? null;
     error = fallback.error;
-
-    if (error || !data) {
-      const fallbackSession = await auth.serverSupabase
-        .from('shipping_settings')
-        .select('*')
-        .limit(1)
-        .maybeSingle();
-      if (fallbackSession.data) {
-        data = (fallbackSession.data as Record<string, unknown> | null) ?? null;
-        error = null;
-      }
-    }
   }
 
   if (error && !data) {
@@ -170,7 +92,7 @@ export async function GET() {
 
   // Also load per-provider rows so Delhivery & Shiprocket keep separate API URLs,
   // pickup names, and credentials without overwriting each other.
-  const { data: providerRows } = await (auth.supabase || auth.serverSupabase)
+  const { data: providerRows } = await supabase
     .from('shipping_providers')
     .select('name, is_active, is_enabled, api_url, api_key, auth_email, auth_password_encrypted, webhook_secret, pickup_name')
     .in('name', ['delhivery', 'shiprocket']);
@@ -266,8 +188,9 @@ function toStringOrNull(value: unknown): string | null {
 }
 
 export async function PATCH(req: NextRequest) {
-  const auth = await verifyAdmin();
-  if (!auth.ok) return auth.response;
+  const gate = await gateAdmin(req);
+  if (!gate.ok) return apiError(gate.status, gate.message);
+  const supabase = gate.supabase;
 
   const body = (await req.json().catch(() => null)) as PatchBody | null;
   if (!body || typeof body !== 'object') {
@@ -423,52 +346,27 @@ export async function PATCH(req: NextRequest) {
   update.updated_at = new Date().toISOString();
 
   // The settings table is a singleton. Fetch the one row's id.
-  let existingId: string | null = null;
-  const { data: existingService } = await auth.supabase
+  const { data: existingService } = await supabase
     .from('shipping_settings')
     .select('id')
     .limit(1)
     .maybeSingle();
 
-  if (existingService?.id) {
-    existingId = existingService.id;
-  } else {
-    const { data: existingSession } = await auth.serverSupabase
-      .from('shipping_settings')
-      .select('id')
-      .limit(1)
-      .maybeSingle();
-    if (existingSession?.id) {
-      existingId = existingSession.id;
-    }
-  }
-
+  const existingId = existingService?.id ?? null;
   let writeError: { message?: string; code?: string } | null = null;
 
   if (!existingId) {
-    // No row yet — create one with whatever the admin provided.
-    let res = await auth.supabase
+    const res = await supabase
       .from('shipping_settings')
       .insert(update);
-    if (res.error) {
-      res = await auth.serverSupabase
-        .from('shipping_settings')
-        .insert(update);
-    }
     if (res.error) {
       writeError = res.error;
     }
   } else {
-    let res = await auth.supabase
+    const res = await supabase
       .from('shipping_settings')
       .update(update)
       .eq('id', existingId);
-    if (res.error) {
-      res = await auth.serverSupabase
-        .from('shipping_settings')
-        .update(update)
-        .eq('id', existingId);
-    }
     if (res.error) {
       writeError = res.error;
     }
@@ -481,7 +379,7 @@ export async function PATCH(req: NextRequest) {
 
   // Best-effort sync to secondary/legacy tables (shipping_providers, shipping_pricing_rules, cod_rules)
   try {
-    const { data: finalSettings } = await (auth.supabase || auth.serverSupabase)
+    const { data: finalSettings } = await supabase
       .from('shipping_settings')
       .select('*')
       .limit(1)
@@ -539,13 +437,13 @@ export async function PATCH(req: NextRequest) {
           providerUpdate.token_expires_at = null;
         }
 
-        await (auth.supabase || auth.serverSupabase)
+        await supabase
           .from('shipping_providers')
           .upsert(providerUpdate, { onConflict: 'name' });
       }
 
       // Activate whichever provider is set as Storefront Pincode ETA Default
-      const { data: etaRow } = await (auth.supabase || auth.serverSupabase)
+      const { data: etaRow } = await supabase
         .from('shipping_providers')
         .select('id')
         .eq('name', etaProvider)
@@ -553,7 +451,7 @@ export async function PATCH(req: NextRequest) {
 
       if (etaRow?.id) {
         try {
-          await (auth.supabase || auth.serverSupabase).rpc('activate_shipping_provider', {
+          await supabase.rpc('activate_shipping_provider', {
             p_provider_id: etaRow.id,
           });
         } catch (rpcErr) {
@@ -566,19 +464,19 @@ export async function PATCH(req: NextRequest) {
         free_shipping_threshold_paise: finalSettings.free_shipping_threshold_paise ?? 0,
         default_charge_paise: finalSettings.default_shipping_charge_paise ?? 0,
       };
-      const { data: existingPricing } = await (auth.supabase || auth.serverSupabase)
+      const { data: existingPricing } = await supabase
         .from('shipping_pricing_rules')
         .select('id')
         .limit(1)
         .maybeSingle();
 
       if (existingPricing?.id) {
-        await (auth.supabase || auth.serverSupabase)
+        await supabase
           .from('shipping_pricing_rules')
           .update(pricingUpdate)
           .eq('id', existingPricing.id);
       } else {
-        await (auth.supabase || auth.serverSupabase)
+        await supabase
           .from('shipping_pricing_rules')
           .insert(pricingUpdate);
       }
@@ -588,19 +486,19 @@ export async function PATCH(req: NextRequest) {
         enabled: finalSettings.cod_enabled ?? true,
         fee_paise: finalSettings.cod_fee_paise ?? 0,
       };
-      const { data: existingCod } = await (auth.supabase || auth.serverSupabase)
+      const { data: existingCod } = await supabase
         .from('cod_rules')
         .select('id')
         .limit(1)
         .maybeSingle();
 
       if (existingCod?.id) {
-        await (auth.supabase || auth.serverSupabase)
+        await supabase
           .from('cod_rules')
           .update(codUpdate)
           .eq('id', existingCod.id);
       } else {
-        await (auth.supabase || auth.serverSupabase)
+        await supabase
           .from('cod_rules')
           .insert(codUpdate);
       }

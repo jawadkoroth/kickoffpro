@@ -4,12 +4,11 @@
  * Returns comprehensive operational health metrics for the shipping system.
  * Includes provider health, webhook status, shipment pipeline, and recent events.
  *
- * Auth: Admin-only
+ * Auth: Admin-only via gateAdmin(req)
  */
 
-import { NextResponse } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { gateAdmin } from '@/lib/admin/auth';
 import { logEvent } from '@/lib/log';
 
 export interface ShippingDiagnostics {
@@ -61,30 +60,15 @@ export interface ShippingDiagnostics {
   }>;
 }
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(req: NextRequest): Promise<NextResponse> {
   const t0 = Date.now();
 
   try {
-    // Auth check
-    const supabaseAuth = await createServerSupabaseClient();
-    const { data: { user }, error: authError } = await supabaseAuth.auth.getUser();
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const gate = await gateAdmin(req);
+    if (!gate.ok) {
+      return NextResponse.json({ error: gate.message }, { status: gate.status });
     }
-
-    // Verify admin
-    const { data: adminUser } = await supabaseAuth
-      .from('admin_users')
-      .select('role')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    if (!adminUser) {
-      return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-    }
-
-    const supabase = createAdminClient();
+    const supabase = gate.supabase;
 
     // ─────────────────────────────────────────────────────────────────
     // 1. Provider Configuration (check both new and legacy systems)
@@ -146,7 +130,7 @@ export async function GET(): Promise<NextResponse> {
       },
       last_received_at: webhookStats?.[webhookStats.length - 1]?.received_at ?? null,
       last_failed_at: webhookStats?.filter(w => w.status === 'failed').pop()?.received_at ?? null,
-      signature_failures_24h: 0, // Would need separate tracking
+      signature_failures_24h: 0,
     };
 
     // ─────────────────────────────────────────────────────────────────
@@ -204,7 +188,7 @@ export async function GET(): Promise<NextResponse> {
       .eq('status', 'pending')
       .lt('created_at', stuckSince);
 
-    // Success rate (last 7 days) - simplified calculation
+    // Success rate (last 7 days)
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const { count: shipments7d } = await supabase
       .from('shipments')

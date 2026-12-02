@@ -1,28 +1,10 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { apiSuccess, apiError } from '@/lib/api-response';
+import { gateAdmin } from '@/lib/admin/auth';
 import { logEvent } from '@/lib/log';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-async function gateAdmin() {
-  const ssr = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await ssr.auth.getUser();
-  if (!user) return { ok: false as const, status: 401, message: 'Unauthorized', userId: null };
-
-  const admin = createAdminClient();
-  const { data: row } = await admin
-    .from('admin_users')
-    .select('id')
-    .eq('id', user.id)
-    .maybeSingle();
-  if (!row) return { ok: false as const, status: 403, message: 'Forbidden', userId: null };
-  return { ok: true as const, admin, userId: user.id };
-}
 
 /**
  * POST /api/admin/orders/[id]/refund
@@ -37,11 +19,11 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const gate = await gateAdmin();
+    const gate = await gateAdmin(req);
     if (!gate.ok) return apiError(gate.status, gate.message);
 
     const { id } = await params;
-    const supabase = gate.admin;
+    const supabase = gate.supabase;
 
     const body = (await req.json().catch(() => ({}))) as {
       confirmed_by_admin?: boolean;

@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccess, apiError } from '@/lib/api-response';
+import { gateAdmin } from '@/lib/admin/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,27 +56,10 @@ const VALID_STATUSES = new Set([
 
 const VALID_PAYMENT_METHODS = new Set(['online', 'cod']);
 
-async function gateAdmin() {
-  const ssr = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await ssr.auth.getUser();
-  if (!user) return { ok: false as const, status: 401, message: 'Unauthorized' };
-
-  const admin = createAdminClient();
-  const { data: row } = await admin
-    .from('admin_users')
-    .select('id')
-    .eq('id', user.id)
-    .maybeSingle();
-  if (!row) return { ok: false as const, status: 403, message: 'Not admin' };
-  return { ok: true as const, admin };
-}
-
 export async function GET(req: NextRequest) {
-  const gate = await gateAdmin();
+  const gate = await gateAdmin(req);
   if (!gate.ok) return apiError(gate.status, gate.message);
-  const { admin } = gate;
+  const admin = gate.supabase;
 
   const url = new URL(req.url);
 
@@ -248,9 +230,9 @@ const VALID_BULK_ACTIONS = new Set([
 ]);
 
 export async function POST(req: NextRequest) {
-  const gate = await gateAdmin();
+  const gate = await gateAdmin(req);
   if (!gate.ok) return apiError(gate.status, gate.message);
-  const { admin } = gate;
+  const admin = gate.supabase;
 
   const body = await req.json().catch(() => ({}));
   const action: string = (body as { action?: string }).action ?? '';
